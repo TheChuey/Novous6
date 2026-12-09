@@ -73,7 +73,7 @@ do not coordinate with other Novous processes or external Ollama clients.
 | `skill_verifier/` | Skill verification: runs a skill's `tests/cases.json` (the Test button in Inventory → Skills) |
 | `file_manager/` | Sandboxed file operations; its `workspace/` folder is the File Manager's default root, where agents' file tools save by default, and holds `project.json` |
 | `frontend/` | Browser interface: `pages/orchestrator_manager.html` and `pages/squad_developer.html`, each with its own CSS (`static/css/`) and JavaScript (`static/js/orchestrator_manager.js` with `static/js/manager/`, `squad_developer.js`); `static/js/app.js` is the header, Support menu and support sections both share |
-| `app_documentation/` | Application overview and generated snapshots |
+| `app_documentation/` | Application overview, the lessons learned (`LESSONS_LEARNED.md`, with an index of each component's `LESSONS_<component>.md`) and generated snapshots |
 
 Files that the running app does not need live next to it, in `E:\Novous5-misc`:
 - `tests/`: the automated tests

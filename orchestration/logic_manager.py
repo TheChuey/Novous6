@@ -3,7 +3,8 @@
 The Orchestrator Manager page draws a graph of squads, START -> squad -> ... -> FINISH. The Manager works
 inside it the way a Lead works inside its squad's pipeline: each cycle it returns Delegate or Finish as
 schema-enforced JSON, Novous checks the move against the graph and runs that squad's whole run, and the
-squad's final answer is the task's result. Everything except running a squad is LeadPattern's.
+squad's final answer is the task's result. Everything except running a squad, and handing its deliverable to
+the next squad in a folder (the handoff), is LeadPattern's.
 
 Files: ``library/manager/manager.json`` (the graph) and ``library/manager/orchestrator-manager.md`` (the
 Manager agent, in the same format as a Lead, without tools).
@@ -52,6 +53,9 @@ MANAGER_VERSION = 1
 MANAGER_DEFAULT_LIMITS = {"max_cycles": 8, "max_invalid_retries": 2, "lead_timeout_s": 120, "run_timeout_s": 7200}
 MANAGER_NODE_DEFAULTS = {"max_calls": 2, "timeout_s": 1800}
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "manager_prompt.md"
+# Handoffs: each squad's deliverable, written where the next squad's members can read it as content
+# (<root>/<Manager run>/<T#>-<squad>/<squad>.md). orchestration/data/ is not in git.
+HANDOFF_ROOT = Path(__file__).resolve().parent / "data" / "manager_handoffs"
 # Markdown frontmatter is read by a line parser that strips quotes but does not unescape (as for squads).
 _UNSAFE_LABEL = re.compile(r'["\\\r\n]')
 _MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
@@ -337,6 +341,10 @@ class _ManagerState(_LeadState):
         self.member_prompts, self.member_models, self.reminders, self.skills = {}, {}, {}, {}
         self.output_folder = self.assets_folder = ""
         self.folder_choosers = []
+        # For the handoff: each successful squad task's deliverable (the squad's last agent result, or its
+        # answer) and the folder the squad saved its files in, if it chose one.
+        self.deliverables: dict[str, str] = {}
+        self.output_folders: dict[str, str] = {}
 
     def max_calls(self, agent: str) -> int:
         return int(self.nodes.get(agent, {}).get("max_calls") or MANAGER_NODE_DEFAULTS["max_calls"])
@@ -444,6 +452,30 @@ class ManagerPattern(LeadPattern):
         # The squad run's trace id is known before it starts, so its task entry can link to it.
         task["child_trace_id"] = f"tr_{uuid.uuid4().hex}"
 
+    @staticmethod
+    def _handoff(state: _LeadState, previous: dict[str, Any]) -> tuple[str, int] | None:
+        """Write the previous squad's deliverable as the only file of a folder of its own, so the next squad's
+        content window can offer it: (folder, characters), or None when there is nothing to hand over or it could
+        not be written (the next squad then has the result as text only, in "From the Manager")."""
+        deliverables = getattr(state, "deliverables", {})
+        text = str(deliverables.get(previous["id"]) or state.outputs.get(previous["id"]) or "").strip()
+        if not text:
+            return None
+        parent = state.run.trace_id
+        folder = HANDOFF_ROOT / parent / f"{previous['id']}-{previous['agent']}"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            # Only the deliverable: a content reader would take any header or metadata file for content.
+            (folder / f"{previous['agent']}.md").write_text(text + "\n", encoding="utf-8")
+        except OSError as exc:
+            squad_scratchpad.post(parent, MANAGER_ID, "note", "Handoff folder",
+                                  f"Not written ({exc}); the next squad gets {previous['id']}'s result as text only.")
+            return None
+        squad_scratchpad.post(parent, MANAGER_ID, "note", "Handoff folder",
+                              f"{folder.as_posix()}\n{previous['id']} ({previous['agent']})'s result, {len(text)} "
+                              "characters: offered when the next squad asks for a content folder.")
+        return str(folder), len(text)
+
     def _run_task(self, state: _LeadState, task: dict[str, Any],
                   previous: dict[str, Any] | None) -> tuple[str | None, Exception | None]:
         """Run the chosen squad's whole run on this thread (never through run_service.start: its one worker
@@ -454,8 +486,16 @@ class ManagerPattern(LeadPattern):
             brief["input"] = _lead_cap(state.outputs.get(previous["id"]) or state.results.get(previous["id"]),
                                        LEAD_CAPS["latest"])
             brief["input_from"] = f"{previous['id']}, {previous['agent']}"
+        parameters: dict[str, Any] = {**(state.run.request.parameters or {}), "manager": brief}
+        if previous:
+            handoff = self._handoff(state, previous)
+            if handoff:
+                brief["handoff_folder"], brief["handoff_chars"] = handoff
+                parameters["suggested_assets_folder"] = handoff[0]
+            if state.output_folders.get(previous["id"]):
+                brief["previous_output_folder"] = state.output_folders[previous["id"]]
         request = OrchestrationRequest(squad_id=squad_id, user_query=task["task"], trace_id=child,
-                                       parameters={**(state.run.request.parameters or {}), "manager": brief})
+                                       parameters=parameters)
         codebuilder_run_state.begin(child, "", user_query=task["task"])
         telemetry_bus.initialize_trace(child)
         node_timeout = float(state.nodes.get(squad_id, {}).get("timeout_s") or MANAGER_NODE_DEFAULTS["timeout_s"])
@@ -481,6 +521,11 @@ class ManagerPattern(LeadPattern):
         if response.status == "success":
             if not answer:
                 return None, RuntimeError(f"The {squad_id} squad returned an empty answer.")
+            payload = response.result_payload if isinstance(response.result_payload, dict) else {}
+            work = payload.get("last_work") if isinstance(payload.get("last_work"), dict) else {}
+            state.deliverables[task["id"]] = str(work.get("text") or "").strip() or answer
+            if str(payload.get("output_folder") or "").strip():
+                state.output_folders[task["id"]] = str(payload["output_folder"]).strip()
             return answer, None
         if response.status == "cancelled":
             if timed_out.is_set() and not codebuilder_run_state.is_cancelled(parent):

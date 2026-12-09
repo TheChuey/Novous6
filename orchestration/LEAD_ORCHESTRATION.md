@@ -486,6 +486,10 @@ times out, the final answer says so and lists the recorded results, and the run 
 - **`execution_trace` phases:** `LEAD_DECISION`, `DECISION_REJECTED`, `SUBAGENT_EXECUTION`,
   `CONSOLIDATION`.
 - **`result_payload`:** `{"ledger": [...], "position": "<node>", "outcome": "complete|blocked|limit_reached", "cycles": n}`.
+  - `last_work: {task_id, agent, text}` is the squad's deliverable: the last member result that is not a check or a save
+    (`LeadPattern.last_work`), up to 200,000 characters. The final answer is the Lead's summary; the Manager hands
+    `last_work` to the next squad ([MANAGER_ORCHESTRATION.md](MANAGER_ORCHESTRATION.md#handoff)).
+  - `output_folder` / `assets_folder` are included when the run chose folders.
 
 ## 11. Squad scratchpad entries
 

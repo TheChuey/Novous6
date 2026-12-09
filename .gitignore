@@ -7,6 +7,9 @@ dist/
 build/
 app_documentation/*
 !app_documentation/README.md
+# Lessons learned (written by hand, kept in git; the generated snapshots stay local)
+!app_documentation/LESSONS_LEARNED.md
+!app_documentation/WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md
 code_sandbox/data/saved_suites/results/
 test_agents/
 test_reports/

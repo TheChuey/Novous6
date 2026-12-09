@@ -91,7 +91,9 @@ consolidation and `_finish` unchanged.
    - a new trace id, made before the task entry is written so the entry can link to it;
    - `parameters`: the parent's, plus `manager`:
      `{task_id, expected_output, input, input_from}`. `input` is the latest successful squad's answer, up
-     to 3,000 characters.
+     to 3,000 characters. After a successful squad, the handoff adds `handoff_folder`, `handoff_chars`
+     and `previous_output_folder` to the brief, and `suggested_assets_folder` to the parameters (see
+     [Handoff](#handoff)).
 2. Registers the child for cancel and telemetry.
 3. Runs it with `run_service.run_guarded` **on the Manager's own worker thread**. It must not use
    `run_service.start`: the run service has one worker, the Manager's run is on it, and queueing would
@@ -113,10 +115,62 @@ How the child's status becomes the task's:
 - A squad started after its parent was cancelled is cancelled at once.
 
 **What a squad sees.** A squad run started by the Manager gets a **From the Manager** section after its
-Objective. It holds the expected output and the input from the previous squad.
+Objective. It holds the expected output, the input from the previous squad and, after a handoff, the
+handoff folder.
 - Until a task in the squad succeeds, its members' "Input from the previous step" falls back to that input.
 - Its consolidation also gets the expected output.
 - A squad run on its own has none of this.
+
+## Handoff
+
+The first real two-squad run showed that text alone does not connect squads (see
+[LESSONS_orchestration.md](LESSONS_orchestration.md), lesson 1). A squad's *answer* is its Lead's summary,
+capped at 3,000 characters, while its *deliverable* (a review with its references, say) is a member's
+result. Members that read content take it from a folder they ask the user for, not from text. So after
+each successful squad, Novous hands its work to the next squad in two forms:
+
+```
+Literature Review run ─► last_work = review_writer's full review
+        │  (Manager run, task T2 done)
+        ▼
+orchestration/data/manager_handoffs/<manager trace>/T2-literature-review/literature-review.md
+        │
+        ▼  next squad's run: parameters.suggested_assets_folder = that folder; brief.handoff_folder = same
+Webpage Developer: design_architect → choose_assets_folder → window pre-filled → analyze_content reads the review
+```
+
+1. **The deliverable.**
+   - Every Lead run's result carries `result_payload.last_work = {task_id, agent, text}`. It is the last
+     member result that is not a check or a save (`LeadPattern.last_work`), up to 200,000 characters.
+   - The Manager keeps it per task (`deliverables`), plus the squad's `output_folder` when it chose one.
+   - A squad without `last_work` (not a Lead squad) hands over its answer.
+2. **The handoff folder.**
+   - When the Manager gives a squad a task after another squad's task succeeded, `ManagerPattern._handoff`
+     writes `orchestration/data/manager_handoffs/<manager trace>/<T#>-<squad>/<squad>.md`.
+   - The file holds only the deliverable. A header or metadata file would be read as content.
+   - The Manager's scratchpad gets a note, "Handoff folder", with the path.
+   - If the folder cannot be written, the note says why and the next squad gets the result as text only.
+   - The folder is in `orchestration/data/`, which git ignores. Old handoff folders are not cleaned up
+     yet; delete them when you like.
+3. **What the next squad's Lead sees.** "From the Manager" adds:
+   - "Handoff folder: <path>. It holds the previous squad's full result (<n> characters). When a member
+     asks the user for a content folder, the window is pre-filled with it."
+   - "The previous squad saved its files in <folder>", when the previous squad chose a project or output
+     folder.
+4. **The content window is pre-filled; you still choose.**
+   - When a member calls `choose_assets_folder`, the window opens on the handoff folder (if it still
+     exists) instead of the squad's last-used folder. The question adds "The Manager suggests <folder>: it
+     holds the previous squad's result."
+   - Click OK, browse to other content, or choose No content.
+   - Accepting the handoff folder does not change the squad's remembered content folder, so its
+     standalone runs don't default to an old handoff.
+   - A run with a scripted `assets_folder` answers without a window, as before.
+
+**Not handed over yet (ideas):**
+- a cumulative folder with every earlier squad's result, not only the previous one;
+- pre-filling the project-folder window too (for example with the previous squad's output folder);
+- letting the Manager choose what to hand over;
+- pruning old handoff folders.
 
 **Records.**
 - The run's scratchpad and result use the squad label `orchestrator-manager` and the pattern `manager`.
@@ -158,6 +212,12 @@ and `manager/manager_canvas.js`.
   - or an arrow.
 - **Layout:** the steps keep a fixed spacing and the canvas grows wider, scrolling sideways, when the
   line of squads is long.
+
+## Lessons from real runs
+
+What real Manager runs taught, and which fixes are still open, is in
+[LESSONS_orchestration.md](LESSONS_orchestration.md). The first two-squad run (2026-12-08) led to the
+[Handoff](#handoff).
 
 ## Deferred
 

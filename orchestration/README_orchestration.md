@@ -2,6 +2,8 @@
 
 The orchestration pillar coordinates a primary lead and ordered, single-purpose background sub-agents. It keeps complex utility work (retrieval, code analysis, security auditing, document processing) out of the primary conversation while preserving a shared, observable handoff.
 
+The Lead pattern is specified in [LEAD_ORCHESTRATION.md](LEAD_ORCHESTRATION.md) and the Manager in [MANAGER_ORCHESTRATION.md](MANAGER_ORCHESTRATION.md); what real runs taught is in [LESSONS_orchestration.md](LESSONS_orchestration.md).
+
 ## Architecture
 
 ```
@@ -169,7 +171,7 @@ See [Scratchpad memory](../scratchpadMemory/README_scratchpadMemory.md#squad-run
 
 ## Live squad observability
 
-`SquadRegistry` stores squad definitions in `orchestration/data/orchestration_squads.json` (built-in `rag-squad` and `code-squad` when the file is missing) and run metrics in `orchestration/data/orchestration_squad_metrics.json`: total, successful and failed runs, average and last duration, and `last_status` (`failing` above 30% failures, `degraded` above 10%, otherwise `healthy`). Files left in `agentMemory/data/` by the pre-refactor layout are moved on first start. Deleting a squad removes only its registration and metrics, never the agent definitions.
+`SquadRegistry` stores squad definitions in `orchestration/data/orchestration_squads.json` (built-in `rag-squad` and `code-squad` when the file is missing) and run metrics in `orchestration/data/orchestration_squad_metrics.json`: total runs; successful (`success`), failed (`error`), cancelled (`cancelled`) and incomplete runs (any other status, such as a Lead's `incomplete` or `nothing_found`); average and last duration; and `last_status`, the health shown on the Orchestrator Manager page. Health is the share of runs, not counting cancelled ones, that did not succeed: `failing` above 30%, `degraded` above 10%, otherwise `healthy` ([LESSONS_orchestration.md](LESSONS_orchestration.md), lesson 6). Files left in `agentMemory/data/` by the pre-refactor layout are moved on first start. Deleting a squad removes only its registration and metrics, never the agent definitions.
 
 `TelemetryBus` events: `AGENT_MESSAGE`, `TOOL_CALL_START`, `TOOL_CALL_END`, `SCRATCHPAD_HANDOFF`, `ERROR`, `RUN_STARTED`, `RUN_COMPLETE`, `CODE_CHANGE_PREVIEW`, `CODE_CHANGE_APPLIED`, `EDITOR_CODE_PREVIEW`, `EDITOR_CODE_EXECUTION`, `EDITOR_CODE_UPDATE`, `AGENT_STARTED`, `AGENT_TOKEN`, `AGENT_DONE`, `STEP_STATUS`. Each type has an allow-list of data keys and statuses are restricted to a safe set. `AGENT_TOKEN` goes to live listeners only and is never replayed; `AGENT_DONE` carries the full text. Text is capped at 20,000 characters and editor content at 1 MB; trace history, listener queues and SSE lifetimes are bounded.
 

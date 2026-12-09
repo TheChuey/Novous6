@@ -1010,6 +1010,8 @@ class SquadRegistry:
                         "total_runs": int(values.get("total_runs", 0)),
                         "successful_runs": int(values.get("successful_runs", 0)),
                         "failed_runs": int(values.get("failed_runs", 0)),
+                        "incomplete_runs": int(values.get("incomplete_runs", 0)),
+                        "cancelled_runs": int(values.get("cancelled_runs", 0)),
                         "average_duration_ms": float(values.get("average_duration_ms", 0)),
                         "last_duration_ms": int(values.get("last_duration_ms", 0)),
                         "last_status": str(values.get("last_status", "healthy")),
@@ -1320,38 +1322,34 @@ class SquadRegistry:
             path.unlink()
         return {"deleted": True, "subagent_id": clean, "path": agent_library.display_path(path)}
 
-    def record_squad_run(self, squad_id: str, success: bool, duration_ms: int) -> None:
+    # Which counter a finished run adds to. Only "success" is a success and "error" a failure. A user's stop is
+    # counted apart and leaves health alone. Every other status ("incomplete", "nothing_found", …) ended without
+    # an error but without the result asked for (orchestration/LESSONS_orchestration.md, lesson 6).
+    RUN_COUNTERS = {"success": "successful_runs", "error": "failed_runs", "cancelled": "cancelled_runs"}
+    RUN_COUNTER_NAMES = ("successful_runs", "failed_runs", "incomplete_runs", "cancelled_runs")
+
+    def record_squad_run(self, squad_id: str, status: str, duration_ms: int) -> None:
+        """Count one finished run by its status (``RUN_COUNTERS``) and update the squad's health: the share of its
+        runs, cancelled ones left out, that did not succeed (``failing`` above 30%, ``degraded`` above 10%)."""
         if self.get_squad(squad_id) is None:
             raise ValueError(f"Unknown registered squad: {squad_id}")
+        counter = self.RUN_COUNTERS.get(str(status), "incomplete_runs")
         with self._lock:
             metrics = self._read_metrics()
-            values = metrics.setdefault(
-                squad_id,
-                {
-                    "total_runs": 0,
-                    "successful_runs": 0,
-                    "failed_runs": 0,
-                    "average_duration_ms": 0,
-                    "last_duration_ms": 0,
-                    "last_status": "healthy",
-                },
-            )
+            values = metrics.setdefault(squad_id, {})
+            counts = {name: int(values.get(name, 0)) for name in self.RUN_COUNTER_NAMES}
+            counts[counter] += 1
             total = int(values.get("total_runs", 0)) + 1
-            successful = int(values.get("successful_runs", 0)) + int(success)
-            failed = int(values.get("failed_runs", 0)) + int(not success)
             duration = max(0, int(duration_ms))
             previous_average = float(values.get("average_duration_ms", 0))
+            judged = total - counts["cancelled_runs"]
+            missed = (counts["failed_runs"] + counts["incomplete_runs"]) / judged if judged > 0 else 0
             values.update(
                 total_runs=total,
-                successful_runs=successful,
-                failed_runs=failed,
+                **counts,
                 average_duration_ms=round(((previous_average * (total - 1)) + duration) / total, 2),
                 last_duration_ms=duration,
-                last_status=(
-                    "failing" if failed / total > 0.3
-                    else "degraded" if failed / total > 0.1
-                    else "healthy"
-                ),
+                last_status="failing" if missed > 0.3 else "degraded" if missed > 0.1 else "healthy",
             )
             _write_json_atomic(self.METRICS_PATH, metrics)
 
@@ -2481,15 +2479,19 @@ class SkillsHost:
             out["problem"] = (f"No project folder has been chosen in this run yet: {who} chooses it with "
                               "choose_project_folder first. No window opened.")
             return json.dumps(out, ensure_ascii=False)
+        # In a Manager run, the folder holding the previous squad's result (its handoff) is offered first.
+        suggested = str(given.get("suggested_assets_folder") or "").strip()
+        suggested = suggested if suggested and Path(suggested).is_dir() else ""
+        remembered = self.last_paths(turn["paths_key"])["assets"]
         if "assets_folder" in given:
             answered, assets, message = True, str(given.get("assets_folder") or "").strip(), ""
         else:
             prompt = " ".join(str(question or "").split()) or "Which folder holds what this squad should use?"
-            last = self.last_paths(turn["paths_key"])["assets"]
+            offer = (f"\n\nThe Manager suggests {suggested}: it holds the previous squad's result." if suggested else "")
             answered, assets, message = self.ask_folder(
-                f"{self._asker(agent)} asks", f"{prompt}\n\nType the folder or Browse… to it. Novous only "
+                f"{self._asker(agent)} asks", f"{prompt}{offer}\n\nType the folder or Browse… to it. Novous only "
                 "reads it: a copy is given to each skill command. Choose No content to go without.",
-                last, "No content")
+                suggested or remembered, "No content")
         if not answered:
             out["problem"] = (message or "The window was closed without an answer.") + " Reply BLOCKED with this reason."
             return json.dumps(out, ensure_ascii=False)
@@ -2511,7 +2513,9 @@ class SkillsHost:
         self.start_run(key, squad_skills.Folders(folders.output, assets))
         with self._lock:
             self._assets_asked.add(key)
-        self.remember(turn["paths_key"], folders.output, assets)
+        # A handoff folder belongs to one Manager run: the squad keeps the content folder it used before.
+        handoff = bool(suggested) and bool(assets) and Path(assets) == Path(suggested).resolve()
+        self.remember(turn["paths_key"], folders.output, remembered if handoff else assets)
         shown = Path(assets).as_posix() if assets else "none"
         if trace_id and squad_scratchpad.get(trace_id):
             squad_scratchpad.post(trace_id, agent or "orchestrator", "note", "Assets folder", shown)
@@ -3425,7 +3429,7 @@ class BasePattern(ABC):
     ) -> OrchestrationResponse:
         duration_ms = int((time.perf_counter() - run.started) * 1000)
         if run.squad_id:
-            squad_registry.record_squad_run(run.squad_id, status != "error", duration_ms)
+            squad_registry.record_squad_run(run.squad_id, status, duration_ms)
         response = OrchestrationResponse(
             trace_id=run.trace_id,
             pattern=self.name,
@@ -3570,6 +3574,7 @@ LEAD_CAPS = {
     "objective": 2000, "latest": 3000, "earlier_each": 400, "earlier_total": 4000, "notes": 1500,
     "assessment": 600, "task": 2000, "expected_output": 1000, "note": 500,
     "final_each": 3000, "final_total": 12000, "task_notes": 4000,
+    "last_work": 200_000,  # the squad's deliverable in its run result, which the Manager hands on
 }
 LEAD_DECISION_FIELDS = ("assessment", "action", "agent", "task", "expected_output", "outcome", "note")
 # Steps Novous runs itself in a Lead squad: no prompt and no tools; the Lead delegates to them like
@@ -3809,6 +3814,12 @@ class LeadPattern(BasePattern):
             "outcome": state.outcome if state else "",
             "cycles": state.cycle if state else 0,
         }
+        work = self.last_work(state) if state else None
+        if work is not None:
+            # The squad's deliverable: the last agent result, not a check or a save of it (the Lead's final
+            # answer is a summary). The Manager hands it to the next squad.
+            payload["last_work"] = {"task_id": work["id"], "agent": work["agent"],
+                                    "text": _lead_cap(state.outputs.get(work["id"]), LEAD_CAPS["last_work"])}
         chosen = skills_host.folders_for(run.trace_id)
         if chosen is not None:
             payload["output_folder"] = chosen.output
@@ -4119,7 +4130,8 @@ class LeadPattern(BasePattern):
 
     @staticmethod
     def manager_section(state: _LeadState) -> str:
-        """The Lead's "From the Manager" section: the result the Manager expects and the previous squad's result."""
+        """The Lead's "From the Manager" section: the result the Manager expects, the previous squad's result and
+        the handoff folder that holds it in full (orchestration/MANAGER_ORCHESTRATION.md, "Handoff")."""
         brief = LeadPattern.from_manager(state)
         if not brief:
             return ""
@@ -4129,6 +4141,15 @@ class LeadPattern(BasePattern):
         if brief.get("input"):
             lines += ["", f"Input from the previous squad ({brief.get('input_from') or 'an earlier squad'}):",
                       _lead_cap(brief["input"], LEAD_CAPS["latest"])]
+        handoff = str(brief.get("handoff_folder") or "").strip()
+        if handoff:
+            size = brief.get("handoff_chars")
+            lines += ["", f"Handoff folder: {handoff}. It holds the previous squad's full result"
+                          f"{f' ({size} characters)' if size else ''}. When a member asks the user for a content "
+                          "folder, the window is pre-filled with it."]
+        files = str(brief.get("previous_output_folder") or "").strip()
+        if files:
+            lines.append(f"The previous squad saved its files in {files}.")
         return "\n".join(lines)
 
     @classmethod
@@ -5250,7 +5271,7 @@ class CodeSquadPipeline:
             final_answer, status if status in {"success", "error"} else "nothing_found",
         )
         duration_ms = int((time.perf_counter() - started) * 1000)
-        squad_registry.record_squad_run(CODE_SQUAD_ID, status == "success", duration_ms)
+        squad_registry.record_squad_run(CODE_SQUAD_ID, status, duration_ms)
         handoffs = codebuilder_run_state.get_handoffs(trace_id)
         response = OrchestrationResponse(
             trace_id=trace_id,

@@ -110,7 +110,13 @@ definition and the registration, next to the Lead (`.md`) and its sub-agents (`.
 **Squad Developer** page (`/squad-developer`) is where Leads and squads are built. The Orchestrator
 Manager page (`/orchestrator-manager`) organizes them under one Manager agent that controls their Leads
 (see [../orchestration/MANAGER_ORCHESTRATION.md](../orchestration/MANAGER_ORCHESTRATION.md)); its
-**Open in Squad Developer** links open a squad here.
+**Open in Squad Developer** links open a squad here. After a squad succeeds, the Manager hands its full
+result to the next squad in a handoff folder, which that squad's content window offers.
+
+What real runs have taught about the app, and which fixes are still open, is in
+[LESSONS_LEARNED.md](LESSONS_LEARNED.md). It also indexes each component's own lessons document, such as
+[../orchestration/LESSONS_orchestration.md](../orchestration/LESSONS_orchestration.md) for Lead and Manager
+runs.
 
 - **Canvas:**
   - The Lead sits on top, with START → sub-agents → FINISH below. Dashed arcs are rework edges.
