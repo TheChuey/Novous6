@@ -1,0 +1,130 @@
+/* Orchestrator Manager (/orchestrator-manager): styles only its page uses (orchestrator_manager.js,
+   manager/manager_canvas.js, and squads/architect_canvas.js for the squad preview). Shared styles stay
+   in squads.css. */
+
+.sq-page.om-page { max-width: none; }
+.om-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr) 360px; gap: 1rem; align-items: start; }
+
+/* --- Squads list (left) ------------------------------------------------------------------ */
+.om-squads { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; }
+.om-squads h3, .om-inspector h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.om-squad-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.om-squad { display: grid; gap: 0.25rem; padding: 0.55rem 0.65rem; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-elev); }
+.om-squad.is-in { border-left: 3px solid var(--primary); }
+.om-squad.is-blocked { opacity: 0.75; }
+.om-squad-head { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
+.om-squad-name { padding: 0; color: var(--text-main); background: none; border: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.om-squad-name:hover, .om-squad-name:focus-visible { text-decoration: underline; }
+.om-squad-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin-top: 0.15rem; }
+.om-squads-foot { margin: 0; }
+.om-empty-state { text-align: center; padding: 1.5rem 0.5rem; color: var(--text-muted); }
+
+/* --- The Manager's graph (centre) -------------------------------------------------------- */
+.om-main { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.om-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.om-toolbar [aria-pressed="true"] { border-color: var(--success); color: var(--success); }
+.om-unsaved { color: var(--warning); font-size: 0.85rem; }
+.om-problems { margin: 0; padding: 0.5rem 0.7rem 0.5rem 1.6rem; font-size: 0.85rem; background: var(--bg-elev); border: 1px solid var(--border-color); border-left: 3px solid var(--warning); border-radius: 6px; }
+.om-problems:empty { display: none; }
+.om-canvas-host { overflow-x: auto; }
+.om-canvas { width: 100%; height: auto; aspect-ratio: 900 / 520; background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: 8px; touch-action: none; user-select: none; }
+.om-canvas:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.om-empty { fill: var(--text-muted); font-size: 15px; }
+.om-node { cursor: grab; }
+.om-node:active { cursor: grabbing; }
+.om-node:focus { outline: none; }
+.om-node rect { fill: var(--bg-card); stroke: var(--border-color); stroke-width: 1.5; }
+.om-node-squad rect { stroke: #64748b; }
+.om-node-manager rect { fill: var(--bg-elev); stroke: var(--warning); stroke-width: 2; }
+.om-node-terminal rect { fill: var(--bg-elev); stroke: var(--text-muted); }
+.om-node.is-missing rect { stroke: var(--danger); stroke-dasharray: 5 3; }
+.om-node.is-selected rect, .om-node:focus-visible rect { stroke: var(--primary); stroke-width: 2.5; stroke-dasharray: none; }
+.om-node.is-connecting rect, .om-node.is-link-target rect { stroke: var(--success); stroke-width: 3; stroke-dasharray: none; }
+.om-node.is-link-refused rect { stroke: var(--danger); stroke-width: 3; stroke-dasharray: none; }
+.om-node-title { fill: var(--text-main); font-size: 13px; font-weight: 600; pointer-events: none; }
+.om-node-sub { fill: var(--text-muted); font-size: 10.5px; pointer-events: none; }
+.om-step circle { fill: var(--primary); stroke: var(--bg-dark); stroke-width: 2; }
+.om-step text { fill: #fff; font-size: 11px; font-weight: 700; pointer-events: none; }
+.om-port { fill: var(--bg-card); stroke: var(--primary); stroke-width: 2; cursor: crosshair; opacity: 0.6; }
+.om-node:hover .om-port { opacity: 1; }
+.om-port:hover { fill: var(--primary); opacity: 1; }
+.om-edge { fill: none; stroke: #94a3b8; stroke-width: 1.8; pointer-events: none; }
+.om-edge.is-rework { stroke: var(--warning); stroke-dasharray: 6 4; }
+.om-edge.is-selected { stroke: var(--primary); stroke-width: 2.6; }
+.om-edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.om-arrow-head { fill: #94a3b8; }
+.om-arrow-head.is-selected { fill: var(--primary); }
+.om-manager-span { stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 5; opacity: 0.5; fill: none; }
+.om-manager-note { fill: var(--text-muted); font-size: 11px; }
+.om-node-remove { cursor: pointer; }
+.om-node-remove circle { fill: var(--danger); stroke: var(--bg-dark); stroke-width: 2; }
+.om-node-remove path { stroke: #fff; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.om-link-preview { fill: none; stroke: var(--primary); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+
+/* Order of the squads under the graph */
+.om-order { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; font-size: 0.85rem; }
+.om-order:empty { display: none; }
+.om-order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.om-order-list > li { display: flex; align-items: center; gap: 0.25rem; }
+.om-order-list > li + li::before { content: '→'; color: var(--text-muted); margin-right: 0.1rem; }
+.om-order-terminal { padding: 0.15rem 0.6rem; color: var(--text-muted); background: var(--bg-elev); border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
+.om-order-num { display: inline-grid; place-items: center; min-width: 1.3rem; height: 1.3rem; border-radius: 999px; background: var(--primary); color: #fff; font-size: 0.72rem; font-weight: 700; }
+.om-order-name { padding: 0 0.15rem; color: var(--text-main); background: none; border: 0; font: inherit; cursor: pointer; }
+.om-order-name:hover { text-decoration: underline; }
+.om-order-move { padding: 0 0.3rem; line-height: 1.2; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.om-order-move:hover:not(:disabled) { color: var(--text-main); border-color: var(--border-color); }
+.om-order-move:disabled { opacity: 0.3; cursor: default; }
+.om-status { margin: 0; min-height: 1.2em; font-size: 0.85rem; color: var(--text-muted); }
+.om-status.is-warning { color: var(--warning); }
+.om-status.is-error { color: var(--danger); }
+
+/* Running a request */
+.om-run { display: grid; gap: 0.45rem; padding: 0.8rem; }
+.om-run textarea { resize: vertical; min-height: 4.5rem; }
+.om-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.om-run-result:empty { display: none; }
+.om-ledger { margin: 0.25rem 0 0.6rem; padding-left: 1.2rem; display: grid; gap: 0.25rem; font-size: 0.88rem; }
+.om-answer { padding: 0.6rem 0.8rem; background: var(--bg-elev); border: 1px solid var(--border-color); border-radius: 6px; }
+
+/* --- Inspector (right) -------------------------------------------------------------------- */
+.om-inspector { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.8rem; }
+.om-inspector p { margin: 0; }
+.om-inspector label { display: grid; gap: 0.2rem; font-size: 0.85rem; }
+.om-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.om-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
+.om-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.om-prompt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.3rem; }
+.om-prompt-head strong { margin-right: auto; }
+.om-prompt { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8rem; line-height: 1.5; resize: vertical; min-height: 16rem; }
+.om-inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
+
+/* The selected squad's structure (read-only), drawn by squads/architect_canvas.js */
+.sq-canvas-host {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(139, 148, 167, 0.18) 1px, transparent 0) 0 0 / 18px 18px,
+    var(--bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  padding: 0.5rem;
+  overflow-x: auto;
+}
+.sq-canvas { display: block; width: 100%; min-width: 520px; height: auto; }
+.om-preview .sq-canvas { min-width: 0; }
+.sq-node-title { fill: var(--text-main); font-size: 13px; font-weight: 600; }
+.sq-node-sub { fill: var(--text-muted); font-size: 11px; }
+.sq-edge { fill: none; stroke: var(--text-muted); stroke-width: 1.5; opacity: 0.8; }
+.sq-edge-return { stroke: var(--accent); stroke-dasharray: 4 4; }
+.sq-arrow-head { fill: var(--text-muted); }
+.sq-step { fill: var(--primary); font-size: 12px; font-weight: 700; }
+.sq-empty { fill: var(--text-muted); font-size: 13px; text-anchor: middle; }
+
+/* --- Narrow screens ----------------------------------------------------------------------- */
+@media (max-width: 1250px) {
+  .om-layout { grid-template-columns: 240px minmax(0, 1fr); }
+  .om-inspector { grid-column: 1 / -1; }
+}
+@media (max-width: 900px) {
+  .om-layout { grid-template-columns: 1fr; }
+}
+.om-link { color: var(--primary); text-decoration: none; }
+.om-link:hover, .om-link:focus-visible { text-decoration: underline; }

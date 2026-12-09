@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Novous5 Squads · Orchestrator Manager</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/test_panel.css">
+  <link rel="stylesheet" href="/static/css/codebuilder.css">
+  <link rel="stylesheet" href="/static/css/squads.css">
+  <link rel="stylesheet" href="/static/css/orchestrator_manager.css">
+</head>
+<body class="bg-dark text-light">
+  <div id="app" class="app-container">
+    <header class="navbar">
+      <div class="logo">
+        <span class="logo-icon">⚡</span>
+        <h1 class="logo-text" data-about-managed="true" style="font-size: inherit; font-weight: inherit; line-height: inherit; margin: 0;">Novous<span class="logo-version">5</span> <strong>Squads</strong></h1>
+      </div>
+      <nav class="app-tabs" aria-label="Sections">
+        <a class="nav-btn active" href="/orchestrator-manager" data-page="orchestrator-manager" aria-current="page">Orchestrator Manager</a>
+        <a class="nav-btn" href="/squad-developer" data-page="squad-developer">Squad Developer</a>
+        <div class="nav-menu" data-role="support">
+          <button type="button" class="nav-btn nav-menu-toggle" data-role="support-toggle"
+                  aria-expanded="false" aria-controls="support-menu">Support <span aria-hidden="true">▾</span></button>
+          <div class="nav-menu-list" id="support-menu" data-role="support-menu" hidden>
+            <button type="button" class="nav-menu-item" data-tab="tools">Tools</button>
+            <button type="button" class="nav-menu-item" data-tab="inventory">Inventory</button>
+            <button type="button" class="nav-menu-item" data-tab="runs">Runs</button>
+            <button type="button" class="nav-menu-item" data-tab="files">File Manager</button>
+            <button type="button" class="nav-menu-item" data-tab="knowledge">Knowledge</button>
+            <button type="button" class="nav-menu-item" data-tab="mcp">MCP Servers</button>
+          </div>
+        </div>
+      </nav>
+      <div id="health-badge" class="badge badge-success">System Ready</div>
+    </header>
+
+    <main id="view-container" class="main-content">
+      <div class="loading-spinner">Loading Orchestrator Manager...</div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/lucide@latest" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.min.js"></script>
+  <script type="module" src="/static/js/orchestrator_manager.js"></script>
+</body>
+</html>

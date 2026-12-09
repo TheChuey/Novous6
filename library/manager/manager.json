@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "name": "Manager",
+  "description": "",
+  "objective": "",
+  "manager": "orchestrator-manager",
+  "squads": [
+    "literature-review",
+    "webpage-developer-squad"
+  ],
+  "pipeline": {
+    "nodes": [
+      {
+        "agent": "literature-review"
+      },
+      {
+        "agent": "webpage-developer-squad"
+      }
+    ],
+    "edges": [
+      [
+        "START",
+        "literature-review"
+      ],
+      [
+        "literature-review",
+        "webpage-developer-squad"
+      ],
+      [
+        "webpage-developer-squad",
+        "FINISH"
+      ]
+    ],
+    "limits": {},
+    "layout": {
+      "START": {
+        "x": 60,
+        "y": 290
+      },
+      "orchestrator-manager": {
+        "x": 450,
+        "y": 60
+      },
+      "literature-review": {
+        "x": 260,
+        "y": 290
+      },
+      "webpage-developer-squad": {
+        "x": 460,
+        "y": 290
+      },
+      "FINISH": {
+        "x": 660,
+        "y": 290
+      }
+    }
+  }
+}

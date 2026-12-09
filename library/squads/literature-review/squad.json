@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "id": "literature-review",
+  "name": "Literature Review",
+  "description": "Searches free factual sources, reads the pages and writes an APA-cited literature review whose references are checked.",
+  "objective": "Write a short literature review on the user's topic with APA 7 citations whose references pass the citation check.",
+  "pattern": "lead",
+  "lead": "lead_literature_review",
+  "members": [
+    "source_finder",
+    "url_finder",
+    "page_reader",
+    "review_writer"
+  ],
+  "pipeline": {
+    "nodes": [
+      {
+        "agent": "source_finder"
+      },
+      {
+        "agent": "url_finder"
+      },
+      {
+        "agent": "page_reader",
+        "timeout_s": 300
+      },
+      {
+        "agent": "review_writer",
+        "max_calls": 3,
+        "timeout_s": 600
+      }
+    ],
+    "edges": [
+      [
+        "START",
+        "source_finder"
+      ],
+      [
+        "source_finder",
+        "url_finder"
+      ],
+      [
+        "url_finder",
+        "page_reader"
+      ],
+      [
+        "page_reader",
+        "review_writer"
+      ],
+      [
+        "review_writer",
+        "FINISH"
+      ]
+    ],
+    "limits": {},
+    "layout": {
+      "lead_literature_review": {
+        "x": 450.0,
+        "y": 60.0
+      },
+      "START": {
+        "x": 60.0,
+        "y": 290.0
+      },
+      "source_finder": {
+        "x": 169.0,
+        "y": 195.0
+      },
+      "url_finder": {
+        "x": 322.0,
+        "y": 409.0
+      },
+      "page_reader": {
+        "x": 404.0,
+        "y": 197.0
+      },
+      "review_writer": {
+        "x": 627.0,
+        "y": 298.0
+      },
+      "FINISH": {
+        "x": 850.0,
+        "y": 290.0
+      }
+    },
+    "micro": {
+      "review_writer": [
+        "tool-call-tester"
+      ]
+    }
+  }
+}

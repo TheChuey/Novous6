@@ -1,0 +1,46 @@
+# Reconstructed — original .gitignore was not included in the master copy
+venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+build/
+app_documentation/*
+!app_documentation/README.md
+code_sandbox/data/saved_suites/results/
+test_agents/
+test_reports/
+model_logs/
+ragMemory/data/
+ragMemory/rag_config.json
+# MCP server list: local URLs and secret references (tracked template: mcp_servers.example.json)
+mcpServers/mcp_servers.json
+*.egg-info/
+scratchpadMemory/data/
+file_manager/workspace/sandbox/
+# Folder locations on this computer (sandbox, RAG-Memory, extra file-manager folders)
+path_change/paths.json
+orchestration/data/
+modelProfiles/data/
+
+# Saved test suite run history (suite definitions under workspace/saved_test_suites are tracked)
+workspace/saved_test_suites/results/
+
+# Extra library source folders: local paths on this computer
+library/library_paths.json
+
+# Deleted squad folders (moved here by the Squad folders page; restore by moving back)
+library/.trash/
+
+# Library sync state (which definitions the last startup saw)
+library/.library_index.json
+library/.subagent_index.json
+# Squad builder drafts: unsaved work kept per squad folder
+library/squads/*/.builder-draft.json
+
+# Skills: input/ and output/ are each skill's working folders, filled with run data on every skill call
+# (private); only their .gitkeep is kept.
+library/skills/scripts-skills/*/*/input/*
+library/skills/scripts-skills/*/*/output/*
+!library/skills/scripts-skills/*/*/input/.gitkeep
+!library/skills/scripts-skills/*/*/output/.gitkeep

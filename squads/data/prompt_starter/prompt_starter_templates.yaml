@@ -1,0 +1,6 @@
+- name: TestTempleForCallingSubAgent
+  body: "---\nid: \"[AGENT ID]\"\nname: \"[AGENT NAME]\"\nmode: agent\nmodel: qwen2.5-coder:14b\n\
+    environment: workspace\nversion: 1\ntools:\n  - \"[TOOL 1]\"\n  - \"[TOOL 2]\"\
+    \n  - \"[TOOL 3]\"\n---\n\n# [AGENT NAME]\n\n## Role\n[ROLE]\n\n## Purpose\n[PURPOSE]\n\
+    \n## Responsibilities\n[RESPONSIBILITIES]\n\n## Execution Instructions\n[EXECUTION\
+    \ INSTRUCTIONS]\n\n## Boundaries\n[BOUNDARIES]\n\n## Communication\n[COMMUNICATION]"
