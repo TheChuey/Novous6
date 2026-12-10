@@ -9,7 +9,7 @@ This component checks what models produce, using plain Python. Other components 
 | `schemas_novous_steps.py` | The data each side passes: `StepInput`, `StepOutput`, `ToolResult`, `ToolSpec`, `ToolCall`, `Verdict` and `BridgeRun`. It also holds the error policy `POLICY`. |
 | `logic_novous_steps.py` | The functions, in three sections:<br>• **toolspec**: reads what a tool promises from its signature and docstring: allowed values (`source: wikipedia (…), wikidata (…)`) and the return shape (`Returns JSON: {query, results: [{title, url}], error?}`);<br>• **checks**: three deterministic checks, each returning a `Verdict`: `check_input` (the arguments match the docstring), `check_output` (the output matches the documented shape), `check_claims` (a model's quotes, links and numbers are in the real output);<br>• **bridge**: the micro agent ↔ Python exchange (`run_micro_tool`) and Python steps under the policy (`run_step`). |
 | `interface_novous_steps.py` | The only entry point. |
-| `steps/` | Built-in pipeline steps: Check citations, Build references, and their shared citation code (`citations.py`). |
+| `steps/` | Built-in pipeline steps: Check citations, Build references, and their shared citation code (`citations.py`); Build topic plan (`build_topic_plan.py`), Topic Explorer's last step. |
 
 ## The bridge: a micro agent and Python
 
@@ -78,3 +78,5 @@ The builder's **View Python code** button shows the step's module and every pack
 
 - `Novous5-misc/tests/test_novous_steps.py`: the citation steps and the standalone rule.
 - `Novous5-misc/tests/test_novous_steps_bridge.py`: the docstring reader, the checks, the bridge, the policy and the route.
+- `tests/test_topic_explorer.py`: Build topic plan (the plan from accepted results only, the exact calls, the suggested
+  URLs, the rework message, the brief and the head's size), with Topic Explorer's tools, checker and graph.

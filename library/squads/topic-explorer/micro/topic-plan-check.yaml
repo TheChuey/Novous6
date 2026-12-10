@@ -1,0 +1,16 @@
+id: topic-plan-check
+name: Topic plan check
+role: checker
+focus: Check that the agent's Topic Explorer tool (check_topic_readings, check_topic_breakdown or choose_topic_sources) accepted its lines (ok true) in this turn.
+tools: [check_topic_plan]
+always_run: [check_topic_plan]
+fail_when: [check_topic_plan.error]
+pass_when: [check_topic_plan.found]
+quotes_from: evidence
+input: work
+max_items: 1
+policy: {attempts: 2, on_exhausted: error}
+example: |
+  Item: "ANCHOR: home solar battery"
+  Evidence: "Tool result (check_topic_plan, run by Python): {\"error\": \"\", \"found\": \"check_topic_breakdown returned ok: true with 2 readings and 3 subtopics.\"}"
+  Answer: {"verdict": "pass", "reason": "check_topic_breakdown accepted the breakdown", "quotes": ["check_topic_breakdown returned ok: true with 2 readings and 3 subtopics."]}

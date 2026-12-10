@@ -38,7 +38,7 @@ from .schemas_micro_agents import ERROR, FAIL, GroupResult, INPUTS, MAX_COMMANDS
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 PROMPT_WARN_CHARS = 800
-FIELDS = ("id", "name", "role", "focus", "model", "tools", "always_run", "fail_when", "quotes_from", "input",
+FIELDS = ("id", "name", "role", "focus", "model", "tools", "always_run", "fail_when", "pass_when", "quotes_from", "strict", "input",
           "max_items", "policy", "example", "prompt", "skills", "commands")
 QUOTES_FROM = ("any", "evidence")
 
@@ -61,6 +61,23 @@ def _names(value) -> list[str] | None:
     if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
         return None
     return list(dict.fromkeys(item.strip() for item in value))
+
+
+def _field_rules(name: str, value: Any, always_run: list[str], problems: list[str], example: str) -> list[str]:
+    """fail_when or pass_when: "tool.field" rules over always_run tools whose docstring returns that field."""
+    rules = value or []
+    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        problems.append(f"{name}: a list of tool.field rules, for example [{example}].")
+        return []
+    for rule in rules:
+        tool, _, key = rule.partition(".")
+        if not key or not tool:
+            problems.append(f"{name}: '{rule}' is not tool.field, for example {example}.")
+        elif tool not in always_run:
+            problems.append(f"{name}: {tool} must be in always_run, so Python has its output before the model answers.")
+        elif not re.search(rf"\b{re.escape(key)}\b", inspect.getdoc(MICRO_TOOLS[tool].function) or ""):
+            problems.append(f"{name}: {tool}'s docstring returns no field '{key}'.")
+    return rules
 
 
 def validate(data: dict, tool_exists: Callable[[str], bool] | None = None,
@@ -106,18 +123,10 @@ def validate(data: dict, tool_exists: Callable[[str], bool] | None = None,
             problems.append(f"always_run: {tool} is not a micro tool; only micro tools can run by themselves.")
         elif not MICRO_TOOLS[tool].can_auto_run:
             problems.append(f"always_run: {tool} needs arguments only the micro agent can give; keep it in tools only.")
-    fail_when = data.get("fail_when") or []
-    if not isinstance(fail_when, list) or not all(isinstance(rule, str) for rule in fail_when):
-        problems.append("fail_when: a list of tool.field rules, for example [check_claimed_tools.invented].")
-        fail_when = []
-    for rule in fail_when:
-        tool, _, key = rule.partition(".")
-        if not key or not tool:
-            problems.append(f"fail_when: '{rule}' is not tool.field, for example check_claimed_tools.invented.")
-        elif tool not in always_run:
-            problems.append(f"fail_when: {tool} must be in always_run, so Python has its output before the model answers.")
-        elif not re.search(rf"\b{re.escape(key)}\b", inspect.getdoc(MICRO_TOOLS[tool].function) or ""):
-            problems.append(f"fail_when: {tool}'s docstring returns no field '{key}'.")
+    fail_when = _field_rules("fail_when", data.get("fail_when"), always_run, problems, "check_claimed_tools.invented")
+    pass_when = _field_rules("pass_when", data.get("pass_when"), always_run, problems, "check_topic_plan.found")
+    if pass_when and role != "checker":
+        problems.append("pass_when applies to checkers only.")
     skills, commands = _names(data.get("skills")), _names(data.get("commands"))
     if skills is None:
         problems.append("skills: a list of skill ids, for example [squad/python-env/requirements].")
@@ -142,6 +151,12 @@ def validate(data: dict, tool_exists: Callable[[str], bool] | None = None,
         problems.append("quotes_from: any (the item, its evidence or the task) or evidence (only the evidence).")
     elif quotes_from == "evidence" and role != "checker":
         problems.append("quotes_from: evidence applies to checkers only.")
+    strict = data.get("strict", False)
+    if not isinstance(strict, bool):
+        problems.append("strict: true or false.")
+        strict = False
+    elif strict and role != "checker":
+        problems.append("strict: true applies to checkers only.")
     kind = str(data.get("input") or "work").strip()
     if kind not in INPUTS:
         problems.append(f"input: one of {', '.join(INPUTS)}.")
@@ -176,7 +191,8 @@ def validate(data: dict, tool_exists: Callable[[str], bool] | None = None,
     return MicroAgentDef(id=micro_id, name=name, role=role, focus=focus, model=str(data.get("model") or "").strip(),
                          tools=list(tools), input=kind, max_items=max_items, example=str(data.get("example") or ""),
                          prompt=prompt, policy=dict(policy), always_run=list(always_run),
-                         fail_when=list(fail_when), quotes_from=quotes_from, skills=skills,
+                         fail_when=list(fail_when), pass_when=list(pass_when), quotes_from=quotes_from, strict=strict,
+                         skills=skills,
                          commands=commands), problems, warnings
 
 
@@ -190,8 +206,12 @@ def to_yaml(defn: MicroAgentDef) -> str:
         data["always_run"] = defn.always_run
     if defn.fail_when:
         data["fail_when"] = defn.fail_when
+    if defn.pass_when:
+        data["pass_when"] = defn.pass_when
     if defn.quotes_from != "any":
         data["quotes_from"] = defn.quotes_from
+    if defn.strict:
+        data["strict"] = True
     if defn.skills:
         data["skills"] = defn.skills
         data["commands"] = defn.commands
@@ -535,10 +555,12 @@ def _micro_output_check(tool: str, spec: Any, output: str) -> Any:
     return verdict
 
 
-def _fail_when_findings(defn: MicroAgentDef, tool: str, output: str) -> list[str]:
-    """The definition's fail_when rules for this tool that its output meets: a field set to a non-empty
-    list, text or true, e.g. 'check_claimed_tools found invented: run_python_code'."""
-    rules = [rule.partition(".")[2] for rule in defn.fail_when if rule.partition(".")[0] == tool]
+def _fail_when_findings(defn: MicroAgentDef, tool: str, output: str, rules: list[str] | None = None) -> list[str]:
+    """The definition's fail_when rules (or the rules given, such as its pass_when) for this tool that its
+    output meets: a field set to a non-empty list, text or true, e.g. 'check_claimed_tools found invented:
+    run_python_code'."""
+    rules = [rule.partition(".")[2] for rule in (defn.fail_when if rules is None else rules)
+             if rule.partition(".")[0] == tool]
     if not rules:
         return []
     try:
@@ -596,6 +618,7 @@ def _run_item(defn: MicroAgentDef, item: MicroItem, host: MicroHost, system: str
     evidence = item.evidence
     record["tools_used"] = []
     found: list[str] = []  # fail_when findings: Python fails the item, the model is not asked
+    passed: list[str] = []  # pass_when findings: when every rule is met and none failed, Python passes it
     # 1. The micro tools that serve its job run every time, in Python, before it answers.
     for tool in defn.always_run:
         entry = MICRO_TOOLS.get(tool)
@@ -609,15 +632,28 @@ def _run_item(defn: MicroAgentDef, item: MicroItem, host: MicroHost, system: str
         except Exception as exc:
             note("python_runs_tool", 0, tool=tool, args=args, error=str(exc))
             record["tools_used"].append({"tool": tool, "by": "python", "ok": False})
+            if defn.strict:
+                record.update(status=ERROR, reason=f"{tool} failed: {exc}")
+                return record
             continue
         note("python_runs_tool", 0, tool=tool, args=args, output=_cap(output, ITEM_CHARS),
              status=verdict.status, problems=verdict.problems)
         record["tools_used"].append({"tool": tool, "by": "python", "ok": verdict.ok})
+        findings = _fail_when_findings(defn, tool, output)
+        if defn.strict and not verdict.ok and not findings:
+            record.update(status=ERROR, reason=f"{tool} returned invalid output: {'; '.join(verdict.problems)}")
+            return record
         evidence = "\n\n".join(part for part in (evidence, f"Tool result ({tool}, run by Python):\n{_cap(output, ITEM_CHARS)}") if part)
-        found += _fail_when_findings(defn, tool, output)
+        found += findings
+        passed += _fail_when_findings(defn, tool, output, defn.pass_when)
     if found:
         record.update(status=FAIL, reason="; ".join(found), decided_by="python")
         note("python_decides", 0, status=FAIL, reason=record["reason"])
+        return record
+    if defn.pass_when and len(passed) == len(defn.pass_when):
+        record.update(status=PASS, reason="; ".join(passed), decided_by="python",
+                      quotes=[finding.split(": ", 1)[-1] for finding in passed])
+        note("python_decides", 0, status=PASS, reason=record["reason"])
         return record
     model_tools = [tool for tool in defn.tools if tool not in defn.always_run]
     messages = [{"role": "system", "content": system},
@@ -812,6 +848,9 @@ def run_micro(defn: MicroAgentDef, items: list[MicroItem], host: MicroHost, task
     else:
         for item in items:
             result.items.append(_run_item(defn, item, host, system, specs, policy, task, result.trace))
+    if defn.strict and not result.items:
+        result.items.append({"label": "input", "status": ERROR, "reason": "nothing to check",
+                             "quotes": [], "problems": []})
     statuses = [item["status"] for item in result.items]
     result.status = (FAIL if FAIL in statuses else ERROR if ERROR in statuses
                      else UNCLEAR if UNCLEAR in statuses else PASS)
@@ -852,13 +891,17 @@ def run_group(defns: list[MicroAgentDef], host: MicroHost, work: str, task: str 
     group = GroupResult(results=results)
     if stopped is not None and others:
         group.notes.append(f"[{', '.join(d.name for d in others)}] skipped: {stopped.name} did not pass.")
+    definitions = {d.id: d for d in defns}
     for result in results:
         # A worker that did not pass did not do its job, whatever the reason: that fails the group too.
-        if (result.role == "checker" and result.status == FAIL) or (result.role == "worker" and result.status != PASS):
+        strict = definitions[result.micro_id].strict
+        if (result.role == "checker" and (result.status == FAIL or (strict and result.status != PASS))) \
+                or (result.role == "worker" and result.status != PASS):
             group.problems.extend(f"[{result.name}] {item['label']}: {item.get('reason') or '; '.join(item['problems'])}"
                                   + (f" (quote: \"{item['quotes'][0]}\")" if item.get("quotes") else "")
                                   for item in result.items
-                                  if item["status"] == FAIL or (result.role == "worker" and item["status"] != PASS))
+                                  if item["status"] == FAIL or ((strict or result.role == "worker")
+                                                               and item["status"] != PASS))
         elif result.status in (UNCLEAR, ERROR):
             group.notes.append(f"[{result.name}] {result.status}: "
                                + ("; ".join(result.reasons()) or "it could not decide from the evidence"))

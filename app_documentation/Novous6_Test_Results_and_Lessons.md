@@ -18,10 +18,85 @@ Use this format:
 - Notes:
 ```
 
+### 2026-12-10 — Topic Explorer, planning-only rebuild
+- Command: `python -m pytest tests\test_topic_explorer.py -q`
+- Result: passed, 63 tests, after the Lead's finish fix (lesson 28).
+- Command: `python -m pytest tests E:\Novous5-misc\tests -q`, run before `pass_when` was added (lesson 27).
+- Result: 967 passed, 5 failed.
+  - Four failures were known before:
+    - the Manager test that fails only under full-suite load (14 of 14 pass alone);
+    - the skills library test (`research-query-rephrase` is not in its expected list);
+    - the `html-components` case;
+    - `test_closing_the_stream_kills_the_process`.
+  - The fifth, `test_timeout_is_clamped`, is open. It fails under pytest even alone, while the same call made
+    directly returns SUCCESS. The code sandbox was not changed.
+  - After `pass_when` was added, the micro agent and Topic Explorer tests passed (106 tests). The full suite
+    has not been rerun since.
+- Command: `node --test E:/Novous5-misc/tests/test_*.mjs`, and `node --input-type=module --check` on the two
+  edited files, `pipeline_model.js` and `squad_developer.js`.
+- Result: 104 passed; both files passed the check.
+- Source-list check: a development script read each site's URLs with Novous's own `scrape_urls` and ran one
+  `site:` search per site.
+  - About 35 start pages passed.
+  - Six search pages answer with results: MedlinePlus, Investopedia, ERIC, PubMed, NASA NTRS and PBS.
+  - Left out:
+    - oecd.org, doaj.org and europepmc.org (403);
+    - loc.gov, usda.gov, rand.org, gao.gov, iea.org, weforum.org and mayoclinic.org (robots.txt);
+    - nrel.gov (not a public host);
+    - mckinsey.com and npr.org (timeout);
+    - plos.org (502).
+  - After about 120 searches the search engine began timing out, so `filetype:pdf` searches are unconfirmed
+    (lesson 29).
+- Runs: on a separate local server, all with the request `research the topic of ai agent cosulation business`.
+  - `tr_e177ccff8a5e425d986209334153509a`: incomplete. The checker's model failed breakdowns that the check
+    tool had accepted. Fixed with `pass_when` (lesson 27).
+  - `tr_222d694da567463081e1e376b174123a`: complete in 10 cycles.
+    - The TOPIC PLAN had 2 readings and 6 subtopics, with sources for each, the exact search calls, a
+      background Wikipedia URL and 9 suggested URLs.
+    - The only search was the interpreter's one Wikipedia lookup.
+    - Members failed 3 turns, each for a real reason, then passed: one turn did not call its check tool, one
+      put 5 subtopics in one reading and used an unknown category, and one wrote a phrase without the anchor.
+    - After the plan was built, the Lead sent the source planner its task again and rebuilt (lesson 28).
+    - Afterwards the 9 suggested URLs were opened with the page reader: 6 gave readable pages. 3 were
+      Investopedia search pages that loaded but showed no result list for their long phrases.
+  - `tr_ef0e5e7412dd46f3a1720a220987b215`: started to confirm the Lead fix and stopped by the user at cycle
+    2. The fix is not yet confirmed live.
+- Notes:
+  - The plan's quality is weak (lesson 30).
+  - Records from these runs and from the stopped `tr_e9f57a1049fe4fd39bc39c7b2ce7caee` remain in Novous: run
+    records, squad metrics, scratchpad entries and artifacts.
+
+### 2026-12-09 — automatic research search retry
+- Command: `python -m pytest tests\test_research_evidence.py tests\test_research_search.py E:\Novous5-misc\tests\test_micro_agents.py E:\Novous5-misc\tests\test_squad_folders.py E:\Novous5-misc\tests\test_lead_pattern.py -q`
+- Result: passed, 146 tests.
+- Notes: a separate local-model test used simulated no-sources responses and real web searches; it did
+  not run the whole squad. See lesson 24 for the successful search and the subsequent exhausted budget.
+
+### 2026-12-09 — Research Squad live retry run
+- Run: `tr_7608878cd5c6498391d8f62645278aa6`, requested topic `research the topic of ai agent cosulation business`.
+- Result: incomplete, blocked after four Discovery calls. Each returned ten web search results; the
+  rephraser produced and Discovery searched all three distinct retry queries. No `scrape_urls` calls
+  were recorded. See lesson 25 for unsupported claims in the blocked results and final answer.
+- Notes: run through a separate local Novous server with the updated code; the run's records remain in
+  Novous. The broader architecture/skill runtime suite had 131 passes and the previously documented
+  `html-components` case failure.
+
 ### 2026-12-09 — Novous6 architecture and engine checks
 - Command: `python -m pytest E:\Novous5-misc\tests\test_architecture.py E:\Novous5-misc\tests\test_engine_architecture.py -q`
 - Result: passed, 92 tests.
 - Notes: `python about\about.py` synchronized the Novous6 heading and browser-tab titles.
+
+### 2026-12-09 — Research Squad application build
+- Command: created and saved `Research Squad` through Squad Developer, then started
+  `tr_ab9d8cfceda24ec395dae689f67ddc0b` through `/api/orchestration/run/start`.
+- Result: partial. The live run reached Discovery, Extraction, Document Processing, Analysis and Verification.
+  Discovery through Analysis completed and handed off artifacts; Verification failed, and the Lead's final
+  status was `incomplete`.
+- Notes: the run was inspected in Run Inspector under Execution and Context Window. It recorded 27
+  telemetry events, 10 scratchpad entries, 5 artifacts, and model context for the Lead and members.
+  No dedicated research skill, browser interaction, PDF/DOCX-specific extraction, OCR, citation-verification,
+  or conditional-routing capability was available to complete the build. No application source-code change
+  was made for this build.
 
 ## How to add a lesson
 
@@ -201,3 +276,174 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       and third rounds.
     - **Status:** addressed 2026-12-09: the repeat rule now lets a Novous step take the same task on new work,
       and a test uses the prompt's exact words.
+
+19. **A built squad is only partial until its real capabilities are proven.**
+    - **Seen in:** the 2026-12-09 Research Squad build. Novous6 created and registered a Lead, five
+      sub-agents, assigned reusable tools, and saved a linear pipeline. A live run reached every pipeline
+      member, but Verification failed and the final run ended `incomplete`.
+    - **Lesson:** separate application existence from execution success. Save and Run Inspector can prove
+      that a squad definition is registered and that handoffs occurred, but they do not prove evidence quality,
+      browser rendering, document conversion, OCR, or citation verification. Record unavailable capabilities
+      explicitly and do not call the build complete until a final answer survives Verification.
+    - **Status:** open. The Research Squad now exists with a lead and five specialized members. The
+      requested reusable research skills, browser/document-specific tools, and automatic evidence-directed
+      routing remain absent. The initial build made no source-code changes; later evidence safeguards and
+      Lead-directed follow-up edges are described below.
+
+20. **A source list and a success status do not prove accessible, verified evidence.**
+    - **Seen in:** Research Squad run `tr_53b5a8bc698644e8acc087f62a4aa169`, about AI consulting for small
+      businesses. The user reported that two links they checked were paywalled or blocked. The run returned
+      `success` and its final answer labeled all findings verified, while the Verification Agent's output
+      marked one finding incomplete.
+    - **Lesson:** prefer relevant open primary sources and public datasets, check retrieved content instead
+      of assuming a URL is accessible, and label access unknown when it is not confirmed. Verify claims
+      against actual source passages; a search snippet, another agent's assertion, or a successful run is not
+      proof. Report missing evidence rather than inventing details or verification.
+    - **Status:** prompts and bounded follow-up routing were updated. Access checking depends on tool
+      results, and Verification has no web retrieval tool. Automated replacement of blocked sources and
+      end-to-end verification remain untested.
+
+21. **A plausible research report can be produced without any tool calls.**
+    - **Seen in:** run `tr_2e8aa0d7e09c447cbc6a79c6d089cb3d` recorded zero tool calls, but included source
+      records, apparent quotations, and verified claims. Independent checks found two URLs returned 404,
+      two returned 403, and one timed out. A 403 or timeout alone does not establish that a URL was invented;
+      none of the run's source content or quotations was supported by its recorded tool evidence.
+    - **Lesson:** require actual recorded search and reading results, not a model's description of a tool
+      call. Preserve uncertainty and failed access in the final report; never turn an incomplete verification
+      into a verified claim.
+    - **Status:** Discovery and Extraction require tool calls. Squad-specific strict micro checkers fail on
+      missing search/page results and links absent from recorded tool results; Analysis and Verification
+      receive evidence checks. Strict checkers fail on uncertainty, errors, empty input, and automatic
+      checker-tool failures. The Lead can retry failed tasks or revisit Discovery after Verification, within
+      existing limits. These checks occur after each agent turn, not each tool call. They do not prove a URL
+      is open, assess every claim, or enforce final-report fidelity. Focused automated
+      tests pass; the updated squad has not yet completed a validated live research run.
+
+22. **Search failure, lack of relevant evidence, and checker failure are different problems.**
+    - **Seen in:** run `tr_f6b2eb41ed15479db74df1db63ad27b0` made one search, received broad Wikipedia
+      fallback results, did not scrape pages, and stopped without using its remaining retries. Its assertion
+      that sources could not be accessed was not established by page reads. Run
+      `tr_89f3b167371743d4a1f97ac338274689` searched and retrieved five pages, but its first Discovery
+      task failed when a checker could not validate its own quote and a strict search checker returned
+      unclear despite a recorded search. Later attempts used the same search phrase, contrary to the final
+      answer's claim of various search terms.
+    - **Lesson:** expose search errors and fallback provenance, refine search language rather than repeating
+      a narrow phrase, and do not confuse a checker failure with proof that no evidence exists. Preserve
+      accessible retrieved material as unverified until its relevance and claims are checked.
+    - **Status:** the search tool reports primary-search status, bounded errors and budget exhaustion, and
+      whether results came from web search or Wikipedia. Discovery permits four calls. After an explicit
+      no-usable-sources response backed by a completed search, the orchestrator now automatically requests
+      up to three distinct queries and retries Discovery, subject to run and call limits. A search error,
+      budget exhaustion, or checker failure does not activate this path. Failed task outputs are not
+      promoted to verified results. The checker false negative remains unresolved and can still block a
+      useful result; this change has not yet been validated in a full live squad run.
+
+23. **A rephrasing helper needs explicit inputs and cannot assume intent is preserved.**
+    - **Seen in:** run `tr_73b12edc08f7479394d83ec9a8ba833c` retrieved five pages but failed on the
+      strict search checker. A second search used a synonym, ran out of its individual search budget, and
+      fell back to Wikipedia. The Lead stopped with two Discovery calls still available. Its final report
+      implied no material was retrieved and did not distinguish the individual search budget from the
+      overall run limits.
+    - **Lesson:** isolate query generation from search and checking, keep the topic's key terms, record
+      prior phrases, and do not treat a checker failure as evidence that no source exists.
+    - **Status:** the `research-query-rephraser` micro worker uses the
+      `research-query-rephrase` skill. It proposes one query for a supplied strategy; the command checks
+      required inputs, duplicate phrases, and a model-selected anchor in the topic and query. Its first
+      model test exposed a non-string argument and a query that replaced "AI agent" with "AI assistant";
+      instructions and anchor checking were strengthened. It is now configured for automatic Discovery
+      retries; it runs in temporary folders without a folder prompt. A local-model trial produced three distinct phrases retaining both "AI agent"
+      and consulting intent; five skill cases and the focused micro-agent tests passed. The command does
+      not enforce strategy semantics or guarantee that the selected anchor captures the full topic, and
+      it does not search or verify sources. The strict search-checker false negative remains unresolved.
+
+24. **A rephrased query is not itself a search or a source.**
+    - **Seen in:** a connected test using the local model generated `AI agent advisory services` and
+      searched it successfully, returning five web results. The next query, `AI agent consulting for
+      financial services automation`, returned an incomplete primary search with an exhausted budget
+      and five Wikipedia fallback results. The test stopped the automatic no-sources retry path rather
+      than misclassifying the search failure. The no-sources response was simulated for this test; it was
+      not a full squad run and the returned pages were not assessed.
+    - **Lesson:** record the actual search arguments and provenance, and distinguish a query proposal from
+      the search and page-reading steps. The worker does not select alternative URLs or validate facts;
+      Discovery selects and checks returned sources. Topic meaning and strategy fit remain model judgments.
+
+25. **Blocked results can also make unsupported claims.**
+    - **Seen in:** live run `tr_7608878cd5c6498391d8f62645278aa6` automatically generated and searched
+      three retries: `AI agent advisory services`, `AI agent consulting for financial services automation`,
+      and `AI agent consulting services for retail industry`. All four primary searches returned ten web
+      results. Discovery nevertheless reported no usable sources; its first result claimed it had checked
+      pages with `scrape_urls`, and the final answer repeated that claim. The run recorded four search
+      calls and no page-reading calls, so those page-check claims are unsupported and the outcome does
+      not establish that suitable sources do not exist.
+    - **Lesson:** a completed search is not proof that its results were inspected. `BLOCKED` replies
+      bypass the post-turn micro checkers, so the retry trigger currently trusts Discovery's
+      no-usable-sources classification even when results were not read. A future fix should validate
+      blocked replies and page-reading evidence, and prevent the final report from asserting checks that
+      never happened. The run confirms retry handoff, not successful research or reliable source assessment.
+
+26. **A planning squad must not search: keep each squad to its purpose.**
+    - **Seen in:** Topic Explorer's first build (2026-12-10) had a source scout and a link checker that ran
+      searches and read pages. Live run `tr_e9f57a1049fe4fd39bc39c7b2ce7caee` was stopped by the user after
+      the scout failed five turns on the tool-call tester. That searching was the Research Squad's job,
+      done twice.
+    - **Lesson:** a squad that prepares work for another squad hands over a plan; it does not do the
+      receiver's work. Give its members tools that check their own lines, not tools that do the next squad's
+      job. Build what the receiver needs (exact calls, suggested URLs from a checked source list) in code
+      from accepted tool results, so no model writes a call or a URL.
+    - **Status:** addressed. Topic Explorer was rebuilt with three members: an interpreter (one Wikipedia
+      definition lookup), a subtopic planner and a source planner. Each has only its own checking tool, and
+      `tests/test_topic_explorer.py` fails if a member gets a search or page-reading tool. The live check of
+      the source list found that most sites' own search pages are closed to bots by robots.txt, so most
+      suggested URLs are fixed start pages (lesson 15). Live run `tr_222d694da567463081e1e376b174123a`
+      produced a complete TOPIC PLAN with no search beyond the one Wikipedia lookup.
+
+27. **When a tool has already decided, don't ask a model to decide again.**
+    - **Seen in:** Topic Explorer live run `tr_e177ccff8a5e425d986209334153509a` (2026-12-10).
+      `check_topic_breakdown` returned `ok: true`, but the model behind the `topic-plan-check` micro agent read
+      "5 subtopics" as breaking the rule of at most 3 per reading, and failed the accepted breakdown.
+    - **Lesson:** a model asked to confirm a result that code has already checked can still get it wrong. When
+      the deciding facts are in a tool result, let Python decide, and keep the model for judgement calls.
+    - **Status:** addressed 2026-12-10. Checker micro agents take a `pass_when` list of tool fields
+      (`micro_agents/README_micro_agents.md`). When no `fail_when` rule fires and every `pass_when` field is
+      set, Python passes the item without asking the model. `topic-plan-check` uses
+      `pass_when: [check_topic_plan.found]`. Tests are in `test_micro_agents.py` and
+      `tests/test_topic_explorer.py`. In run `tr_222d694da567463081e1e376b174123a`, every accepted turn passed
+      this way.
+
+28. **A Lead reads notes in a result as problems unless told otherwise.**
+    - **Seen in:** run `tr_222d694da567463081e1e376b174123a`. build-topic-plan succeeded at T7. Its plan
+      included the line "No PDF source chosen for: S1.1, ...", and the Lead saw the result shortened. The Lead
+      took the note, and the cut-off search calls, as problems: it sent the source planner its task again to
+      "consider including PDF sources", then rebuilt. That used 2 of its 10 cycles.
+    - **Lesson:** a Lead's prompt must say what to do when the last step succeeds, not only when finishing is
+      allowed. Word information meant for the next squad as a note, not as something missing. Tell the Lead
+      that its view of a long result is shortened.
+    - **Status:** addressed 2026-12-10 but not yet confirmed live; the confirming run was stopped.
+      - The Lead's prompt now says: "When build-topic-plan succeeds, finish at once", and that its notes are
+        information for the Research Squad, not problems to fix.
+      - The step writes "Note for the Research Squad: no PDF source was chosen for ...".
+      - `test_lead_finishes_as_soon_as_the_plan_is_built` checks both.
+
+29. **Pace live checks of outside sources, and save each result as it comes.**
+    - **Seen in:** the Topic Explorer source-list check (2026-12-10).
+      - A time limit killed one check script, and its output was lost.
+      - After about 120 searches the search engine began timing out. `site:` searches that failed then passed
+        when run slowly, and no `filetype:pdf` search could be confirmed.
+    - **Lesson:**
+      - Write each result to a file as soon as it is known.
+      - Run long checks in the background, without a time limit that can cut them off.
+      - Space out searches.
+      - Count a search that times out during a long check as unknown, not as a failure. Throttling can also
+        briefly slow real runs from the same machine.
+    - **Status:** addressed in the development check scripts. `filetype:pdf` remains unconfirmed and is noted
+      in `tools/data/topic_sources.json` (`_checked`).
+
+30. **Lines that each pass their checks can still make a weak plan.**
+    - **Seen in:** run `tr_222d694da567463081e1e376b174123a`. Every line passed its check, but:
+      - all 6 subtopics were filed under business, with the same three sources;
+      - some phrases repeat the anchor's words, such as "AI agent consultation AI agent utilization";
+      - 3 of the 9 suggested URLs were search pages that showed no results for such long phrases.
+    - **Lesson:** rules that check each line alone do not check the plan as a whole. A spread across
+      categories and plain phrases need rules over the whole plan.
+    - **Status:** open. Proposed: require at least 2 categories across the subtopics, and reject a phrase
+      that repeats the anchor's words. Not changed without the user's approval.

@@ -2,7 +2,7 @@
 
 Written by Novous from the skill files (`squad_skills.write_toc`); do not edit it by hand.
 
-19 skills in 7 sections. Each skill is one `.md` file in this folder (title, description, section, scripts, roles, "## How to run") and one folder `scripts-skills/<section>/<skill>/` with its `scripts/`, `assets/` (the library code the commands build from) and `tests/`. See [README.md](README.md) for how to write one.
+20 skills in 7 sections. Each skill is one `.md` file in this folder (title, description, section, scripts, roles, "## How to run") and one folder `scripts-skills/<section>/<skill>/` with its `scripts/`, `assets/` (the library code the commands build from) and `tests/`. See [README.md](README.md) for how to write one.
 
 An agent gets a skill by listing its name under `skills:`; Novous injects a `# Skill: <name>` block into its prompt and the agent runs `run_skill {"skill": "<name>", "command": "<command>", "args": {...}}`.
 
@@ -27,6 +27,7 @@ Reports and other documents built from the run's files.
 | Skill | What it does | Who may use it | Commands | Scripts | Assets |
 | --- | --- | --- | --- | --- | --- |
 | [markdown-report](markdown-report.md) | Builds report.md from the run's Markdown assets and checks that its required sections are there. | agent, subagent, micro | `build_report`, `check_sections` | [scripts/report.py](scripts-skills/documents/markdown-report/scripts/report.py) | none |
+| [research-query-rephrase](research-query-rephrase.md) | Records one distinct search query proposed for a research retry. | micro | `rephrase_query` | [scripts/rephrase.py](scripts-skills/documents/research-query-rephrase/scripts/rephrase.py) | none |
 
 <a id="project"></a>
 

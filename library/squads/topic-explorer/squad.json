@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "id": "topic-explorer",
+  "name": "Topic Explorer",
+  "description": "Breaks a research topic into readings, subtopics and categories, and chooses where each subtopic should be searched, without searching: a topic plan with suggested URLs for the Research Squad.",
+  "objective": "Turn a research topic into a TOPIC PLAN built in code from the tools' accepted results: every reading of the topic, its subtopics with a category and search phrase, the sources chosen for each from the source list with the exact calls that search them, and suggested URLs.",
+  "pattern": "lead",
+  "lead": "topic-explorer-lead",
+  "members": [
+    "topic-interpreter-agent",
+    "subtopic-planner-agent",
+    "source-planner-agent",
+    "build-topic-plan"
+  ],
+  "pipeline": {
+    "nodes": [
+      {
+        "agent": "topic-interpreter-agent",
+        "max_calls": 3,
+        "timeout_s": 300
+      },
+      {
+        "agent": "subtopic-planner-agent",
+        "max_calls": 3,
+        "timeout_s": 300
+      },
+      {
+        "agent": "source-planner-agent",
+        "max_calls": 3,
+        "timeout_s": 300
+      },
+      {
+        "agent": "build-topic-plan",
+        "max_calls": 3
+      }
+    ],
+    "edges": [
+      [
+        "START",
+        "topic-interpreter-agent"
+      ],
+      [
+        "topic-interpreter-agent",
+        "subtopic-planner-agent"
+      ],
+      [
+        "subtopic-planner-agent",
+        "source-planner-agent"
+      ],
+      [
+        "source-planner-agent",
+        "build-topic-plan"
+      ],
+      [
+        "build-topic-plan",
+        "FINISH"
+      ],
+      [
+        "build-topic-plan",
+        "build-topic-plan"
+      ],
+      [
+        "build-topic-plan",
+        "source-planner-agent"
+      ],
+      [
+        "build-topic-plan",
+        "subtopic-planner-agent"
+      ]
+    ],
+    "limits": {
+      "max_cycles": 10,
+      "run_timeout_s": 1200
+    },
+    "layout": {
+      "topic-explorer-lead": {
+        "x": 450.0,
+        "y": 60.0
+      },
+      "START": {
+        "x": 60.0,
+        "y": 290.0
+      },
+      "topic-interpreter-agent": {
+        "x": 210.0,
+        "y": 290.0
+      },
+      "subtopic-planner-agent": {
+        "x": 370.0,
+        "y": 210.0
+      },
+      "source-planner-agent": {
+        "x": 540.0,
+        "y": 290.0
+      },
+      "build-topic-plan": {
+        "x": 710.0,
+        "y": 210.0
+      },
+      "FINISH": {
+        "x": 870.0,
+        "y": 290.0
+      }
+    },
+    "micro": {
+      "topic-interpreter-agent": [
+        "topic-plan-check"
+      ],
+      "subtopic-planner-agent": [
+        "topic-plan-check"
+      ],
+      "source-planner-agent": [
+        "topic-plan-check"
+      ]
+    }
+  }
+}

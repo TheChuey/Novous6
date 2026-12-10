@@ -111,6 +111,7 @@ class PipelineNodeDraft(BaseModel):
     agent: str = Field(..., min_length=1, max_length=64)
     max_calls: Optional[int] = Field(default=None, ge=1, le=20)
     timeout_s: Optional[int] = Field(default=None, ge=10, le=3600)
+    search_retry_micro: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class PipelineDraft(BaseModel):

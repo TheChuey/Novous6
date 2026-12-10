@@ -129,9 +129,97 @@ def check_result_counts(ctx, text: str) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def check_search_results(ctx) -> str:
+    """Check that this turn's web search returned at least one result.
+
+    Returns JSON: {error: str}. A missing, malformed, or unsuccessful search is an error.
+    """
+    for result in ctx.turn:
+        if result.tool != "internet_Search_URL_finder":
+            continue
+        try:
+            data = json.loads(result.content)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(data, dict) and not data.get("error") and isinstance(data.get("results"), list) and data["results"]:
+            return json.dumps({"error": ""})
+    return json.dumps({"error": "No successful internet_Search_URL_finder result was recorded in this turn."})
+
+
+def check_page_results(ctx) -> str:
+    """Check that this turn's webpage reader returned at least one non-empty page.
+
+    Returns JSON: {error: str}. A missing, malformed, or unsuccessful scrape is an error.
+    """
+    for result in ctx.turn:
+        if result.tool != "scrape_urls":
+            continue
+        try:
+            data = json.loads(result.content)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(data, dict) and not data.get("error") and isinstance(data.get("pages"), list):
+            if any(isinstance(page, dict) and str(page.get("text") or "").strip() for page in data["pages"]):
+                return json.dumps({"error": ""})
+    return json.dumps({"error": "No non-empty scrape_urls page was recorded in this turn."})
+
+
+TOPIC_TOOLS = ("check_topic_readings", "check_topic_breakdown", "choose_topic_sources")
+
+
+def check_topic_plan(ctx) -> str:
+    """Check that the last Topic Explorer tool called this turn (check_topic_readings, check_topic_breakdown
+    or choose_topic_sources) accepted the agent's lines (ok: true), and that a turn which checked readings
+    made at most one factual_lookup, on Wikipedia (Topic Explorer plans; it does not search).
+
+    Returns JSON: {error: str, found?: str}. No call, or a last call that rejected the lines, is an
+    error; found says what was accepted, in words a checker can quote.
+    """
+    calls = [result for result in ctx.turn if result.tool in TOPIC_TOOLS]
+    if not calls:
+        return json.dumps({"error": f"No {', '.join(TOPIC_TOOLS[:-1])} or {TOPIC_TOOLS[-1]} result was recorded in this turn."})
+    last = calls[-1]
+    try:
+        data = json.loads(last.content)
+    except (json.JSONDecodeError, TypeError):
+        data = {}
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        problems = data.get("problems") if isinstance(data, dict) else None
+        return json.dumps({"error": f"The last {last.tool} call rejected the lines"
+                                    + (f": {'; '.join(map(str, problems))[:300]}" if problems else ".")},
+                          ensure_ascii=False)
+    if last.tool == "check_topic_readings":
+        lookups = []
+        for result in ctx.turn:
+            if result.tool != "factual_lookup":
+                continue
+            try:
+                args = json.loads(result.args) if isinstance(result.args, str) and result.args.strip() else result.args
+            except (json.JSONDecodeError, TypeError):
+                args = {}
+            lookups.append(str((args or {}).get("source") or "wikipedia").strip().lower() if isinstance(args, dict) else "wikipedia")
+        if len(lookups) > 1 or any(source != "wikipedia" for source in lookups):
+            return json.dumps({"error": f"factual_lookup was called {len(lookups)} times ({', '.join(lookups)}): Topic "
+                                        "Explorer does not search, so make one definition lookup with source "
+                                        "wikipedia, no more."})
+        readings = (data.get("interpretation") or {}).get("readings") or []
+        found = f"check_topic_readings returned ok: true with {len(readings)} reading{'s' if len(readings) != 1 else ''}."
+    elif last.tool == "check_topic_breakdown":
+        readings = (data.get("plan") or {}).get("readings") or []
+        subtopics = sum(len(reading.get("subtopics") or []) for reading in readings)
+        found = f"check_topic_breakdown returned ok: true with {len(readings)} readings and {subtopics} subtopics."
+    else:
+        chosen = data.get("choices") or {}
+        found = f"choose_topic_sources returned ok: true with sources for {len(chosen)} subtopic{'s' if len(chosen) != 1 else ''}."
+    return json.dumps({"error": "", "found": found})
+
+
 # (function, the arguments Python fills when it runs the tool by itself, or None when it cannot)
 TOOLS = [
     (audit_tool_calls, lambda item: {}),
     (check_claimed_tools, lambda item: {"text": item.text} if item.text.strip() else None),
     (check_result_counts, lambda item: {"text": item.text} if item.text.strip() else None),
+    (check_search_results, lambda item: {}),
+    (check_page_results, lambda item: {}),
+    (check_topic_plan, lambda item: {}),
 ]

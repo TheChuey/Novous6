@@ -238,11 +238,12 @@ def _search(engine, method: str, query: str, max_results: int, deadline: float |
         try:
             items = getattr(engine, method)(query, max_results=max_results, backend=backend) or []
         except Exception as exc:
-            last = exc
+            if "no results" not in str(exc).lower():
+                last = exc
             continue
         if items:
             return items
-    if last is not None and "no results" not in str(last).lower():
+    if last is not None:
         raise last
     return []
 
@@ -284,7 +285,9 @@ def internet_Search_URL_finder(search_term: str, search: str = "factual", max_re
     search picks the sites: factual (reference + news + data, the default), wikipedia,
     reference, news, data, science, or general (the whole web). When the chosen sites give
     nothing, an unfiltered web search is used instead. Returns JSON:
-    {phrase, search, results: [{title, url, source}], error?}.
+    {phrase, search, results: [{title, url, source}], primary_search?: {status, errors, budget_exhausted},
+    result_source?, fallback_error?, note?, error?}. result_source is web, wikipedia or none; primary_search.status
+    is results, no_results, incomplete or error.
     """
     phrase = search_term
     if isinstance(search_term, dict):
@@ -316,7 +319,24 @@ def internet_Search_URL_finder(search_term: str, search: str = "factual", max_re
     results: list[dict] = []
     seen: set[str] = set()
     error: str | None = None
+    primary_errors: list[str] = []
+    completed_searches = 0
     deadline = time.monotonic() + SEARCH_BUDGET_S
+
+    def query(method: str, text: str, count: int) -> list:
+        nonlocal completed_searches
+        if time.monotonic() > deadline:
+            return []
+        try:
+            items = _search(engine, method, text, count, deadline)
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            if message not in primary_errors and len(primary_errors) < 6:
+                primary_errors.append(message[:300])
+            return []
+        completed_searches += 1
+        return items
+
     try:
         engine = _ddgs()
         if mode in FACTUAL_SOURCES:
@@ -330,36 +350,43 @@ def internet_Search_URL_finder(search_term: str, search: str = "factual", max_re
                 scoped = f"{phrase} ({' OR '.join(f'site:{d}' for d in group)})"
                 method, key = ("news", "url") if mode == "news" else ("text", "href")
                 before = len(results)
-                try:
-                    _collect(_search(engine, method, scoped, per_group, deadline), key, group, seen, results, limit)
-                except Exception:  # one failing group should not end the search
-                    pass
+                _collect(query(method, scoped, per_group), key, group, seen, results, limit)
                 # Some engines ignore "site:a OR site:b"; ask the group's top sites one at a time.
                 for domain in group[:2] if len(results) == before else ():
-                    try:
-                        _collect(_search(engine, method, f"{phrase} site:{domain}", per_group, deadline),
-                                 key, group, seen, results, min(limit, before + per_group))
-                    except Exception:
-                        continue
+                    _collect(query(method, f"{phrase} site:{domain}", per_group),
+                             key, group, seen, results, min(limit, before + per_group))
         if not results:
-            try:
-                _collect(_search(engine, "text", phrase, limit, deadline), "href", None, seen, results, limit)
-            except Exception as exc:
-                error = f"{type(exc).__name__}: {exc}"
+            _collect(query("text", phrase, limit), "href", None, seen, results, limit)
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
+        primary_errors.append(error[:300])
+
+    budget_exhausted = time.monotonic() > deadline
+    primary_status = ("results" if results else
+                      "incomplete" if budget_exhausted or (primary_errors and completed_searches) else
+                      "error" if primary_errors else "no_results")
+    if not results and primary_errors and not error:
+        error = primary_errors[-1]
 
     fallback = None
+    fallback_error = ""
     if not results:
         try:
             _collect(_wikipedia_urls(phrase, limit), "url", None, seen, results, limit)
             fallback = "wikipedia-api" if results else None
         except Exception as exc:
-            error = error or f"{type(exc).__name__}: {exc}"
+            fallback_error = f"{type(exc).__name__}: {exc}"[:300]
+            error = error or fallback_error
 
-    out = {"phrase": phrase, "search": mode, "results": results[:limit]}
+    out = {"phrase": phrase, "search": mode, "results": results[:limit],
+           "primary_search": {"status": primary_status, "errors": primary_errors,
+                              "budget_exhausted": budget_exhausted},
+           "result_source": "wikipedia" if fallback else "web" if results else "none"}
+    if fallback_error:
+        out["fallback_error"] = fallback_error
     if fallback:
-        out["note"] = "Web search returned nothing; these come from Wikipedia's search."
+        out["note"] = ("Web search did not return results; these come from Wikipedia's search. "
+                       "See primary_search for errors or an exhausted search budget.")
     if error and not results:
         out["error"] = error
     return _dump(out)

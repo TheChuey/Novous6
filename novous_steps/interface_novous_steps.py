@@ -20,10 +20,11 @@ from typing import Any, Iterable
 
 from . import logic_novous_steps as logic
 from .schemas_novous_steps import POLICY, BridgeRun, StepInput, StepOutput, ToolCall, ToolResult, ToolSpec, Verdict
-from .steps import build_references, check_citations
+from .steps import build_references, build_topic_plan, check_citations
 
 PACKAGE_DIR = Path(__file__).resolve().parent
-STEPS: dict[str, ModuleType] = {module.STEP_ID: module for module in (build_references, check_citations)}
+STEPS: dict[str, ModuleType] = {module.STEP_ID: module for module in (build_references, check_citations,
+                                                                      build_topic_plan)}
 
 __all__ = ["POLICY", "STEPS", "BridgeRun", "StepInput", "StepOutput", "ToolCall", "ToolResult", "ToolSpec", "Verdict",
            "check_claims", "check_expectations", "citable_sources", "citation_problems", "check_tool_call", "evidence_text", "get", "new_facts", "normalise", "ids_of_kind", "run_micro_tool", "run_step", "source_files", "tool_spec"]

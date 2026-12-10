@@ -62,6 +62,8 @@ def normalize_pipeline(raw: dict[str, Any] | None) -> dict[str, Any]:
             for key in NODE_LIMITS:
                 if node.get(key) is not None:
                     clean[key] = node[key]
+            if node.get("search_retry_micro") is not None:
+                clean["search_retry_micro"] = node["search_retry_micro"]
             nodes.append(clean)
         else:
             nodes.append(node)
@@ -160,6 +162,14 @@ def validate_pipeline(pipeline: dict[str, Any], lead: str, members: list[str], m
             value = node.get(key)
             if value is not None and (not _is_count(value) or not low <= value <= high):
                 errors.append(f"Node '{agent}': {key} must be a whole number from {low} to {high}.")
+        retry = node.get("search_retry_micro")
+        if retry is not None:
+            if not isinstance(retry, str) or not retry.strip():
+                errors.append(f"Node '{agent}': search_retry_micro must be a micro agent id.")
+            elif micro_ids is not None and retry not in micro_ids:
+                errors.append(f"Node '{agent}': unknown search retry micro agent '{retry}'.")
+            elif agent in step_ids:
+                errors.append(f"Node '{agent}': a Novous step cannot use a search retry micro agent.")
     unique = list(dict.fromkeys(agents))
     repeated = [agent for agent in unique if agents.count(agent) > 1]
     if repeated:

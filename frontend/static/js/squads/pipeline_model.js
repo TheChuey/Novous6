@@ -100,6 +100,7 @@ export function draftFromDetail(detail) {
   members.forEach(member => {
     member.max_calls = settings.get(member.agent_id)?.max_calls ?? null;
     member.timeout_s = settings.get(member.agent_id)?.timeout_s ?? null;
+    member.search_retry_micro = settings.get(member.agent_id)?.search_retry_micro ?? null;
   });
   const draft = {
     id: squad.id,
@@ -313,7 +314,7 @@ export const NOVOUS_STEPS = {
     name: 'Save to file',
     role: 'Novous step: saves the previous step’s full result as a .txt file in squad_reports/, named from the user’s request and today’s date.',
   },
-  // The two below are standalone Python modules in novous_steps/ (their SUMMARY says the same).
+  // The three below are standalone Python modules in novous_steps/ (their SUMMARY says the same).
   'build-references': {
     name: 'Build references',
     role: 'Novous step: writes the REFERENCES list in code from the tools’ data (APA 7) and corrects the in-text citations to match it.',
@@ -321,6 +322,10 @@ export const NOVOUS_STEPS = {
   'check-citations': {
     name: 'Check citations',
     role: 'Novous step: checks every reference’s DOI or URL against what the tools returned in this run, finds references listed twice and in-text citations with no reference; on a failure the writer is sent back with the problems.',
+  },
+  'build-topic-plan': {
+    name: 'Build topic plan',
+    role: 'Novous step: builds the topic plan in code from the accepted breakdown and source choices (search phrases, sources, exact calls, suggested URLs) and sends the source planner back for subtopics without sources.',
   },
 };
 
@@ -731,6 +736,7 @@ export function savePayload(draft) {
         agent: member.agent_id,
         ...(Number.isInteger(member.max_calls) ? { max_calls: member.max_calls } : {}),
         ...(Number.isInteger(member.timeout_s) ? { timeout_s: member.timeout_s } : {}),
+        ...(member.search_retry_micro ? { search_retry_micro: member.search_retry_micro } : {}),
       })),
       edges: draft.edges.map(([from, to]) => [from, to]),
       limits,

@@ -1870,7 +1870,9 @@ class MicroAgentsHost:
         return {"id": defn.id, "name": defn.name, "role": defn.role, "focus": defn.focus,
                 "model": defn.model or self.default_model, "tools": defn.tools, "input": defn.input,
                 "max_items": defn.max_items, "policy": {**novous_steps.POLICY, **defn.policy},
-                "always_run": list(defn.always_run), "fail_when": list(defn.fail_when), "quotes_from": defn.quotes_from,
+                "always_run": list(defn.always_run), "fail_when": list(defn.fail_when),
+                "pass_when": list(defn.pass_when), "quotes_from": defn.quotes_from,
+                "strict": defn.strict,
                 "skills": list(defn.skills), "commands": list(defn.commands),
                 "scope": "library" if path and path.parent == self.LIBRARY else "squad",
                 "yaml": path.read_text(encoding="utf-8") if path and path.is_file() else micro_agents.to_yaml(defn)}
@@ -2030,6 +2032,40 @@ class _RunMicroHost:
         except (TypeError, ValueError):
             args_text = str(args)
         self.turn.append(novous_steps.ToolResult("run_skill", content, args_text, f"micro:{micro_id}"))
+        return content
+
+
+class _SearchRetryMicroHost(_RunMicroHost):
+    """Run the query-only worker in disposable folders, with authoritative retry inputs."""
+
+    def __init__(self, base: MicroAgentsHost, trace_id: str, agent: str, topic: str,
+                 strategy: str, previous: list[str]):
+        super().__init__(base, trace_id, agent, [])
+        self.topic, self.strategy, self.previous = topic, strategy, previous
+        self.query = ""
+
+    def run_skill(self, micro_id: str, skills: list[str], commands: list[str], skill: str, command: str,
+                  args: Any) -> str:
+        if skills != ["research-query-rephrase"] or commands != ["rephrase_query"] \
+                or skill != "research-query-rephrase" or command != "rephrase_query" or not isinstance(args, dict):
+            return json.dumps({"status": "ERROR", "problem": "The search retry requires the query rephrase command."})
+        actual = dict(args, topic=self.topic, strategy=self.strategy,
+                      previous_queries=json.dumps(self.previous, ensure_ascii=False))
+        found, problems = skills_host.micro_skills(skills)
+        call = None
+        if not problems:
+            call, problems = squad_skills.check_call(found, skill, command, actual, squad_skills.shown(found, commands))
+        if call is None:
+            return json.dumps({"status": "ERROR", "problem": " ".join(problems)})
+        with tempfile.TemporaryDirectory(prefix="novous-search-retry-") as directory:
+            output = Path(directory) / "output"
+            output.mkdir()
+            result = skills_host.run(call, squad_skills.Folders(str(output), "", call.skill.folder))
+        content = result.for_agent()
+        record_live_tool_result(self.trace_id, f"micro:{micro_id}", "run_skill",
+                                {"skill": skill, "command": command, "args": actual}, content)
+        if result.status == squad_skills.PASS:
+            self.query = actual["candidate"].strip()
         return content
 
 
@@ -3764,6 +3800,7 @@ class _LeadState:
         self.squad_id = str(squad.get("id") or run.squad_id or "")
         self.position = LEAD_START
         self.tasks: list[dict[str, Any]] = []
+        self.search_retries: dict[str, int] = {}
         self.results: dict[str, str] = {}
         # Each finished task's own output, without the notes block results may add (what save-file writes).
         self.outputs: dict[str, str] = {}
@@ -3979,6 +4016,7 @@ class LeadPattern(BasePattern):
 
     def _run_cycles(self, state: _LeadState) -> tuple[str, str]:
         limits = state.limits
+        retry_failure = ""
         try:
             while True:
                 self._check_cancel(state)
@@ -3991,7 +4029,17 @@ class LeadPattern(BasePattern):
                     state.run.add_step("orchestrator", "LIMIT_REACHED", "SUCCESS", f"Limit {reason} reached; consolidating.")
                     break
                 state.cycle += 1
-                decision = self._decide(state)
+                decision, retry_error = self._search_retry(state)
+                if retry_error:
+                    retry_failure = retry_error
+                    state.outcome = "blocked"
+                    state.run.add_step("orchestrator", "SEARCH_RETRY", "ERROR", "Search retry stopped",
+                                       error_reason=retry_error)
+                    squad_scratchpad.post(state.run.trace_id, "orchestrator", "note", "Search retry stopped",
+                                          retry_error)
+                    break
+                if decision is None:
+                    decision = self._decide(state)
                 if decision["action"] == "finish":
                     state.outcome = decision["outcome"]
                     break
@@ -4000,8 +4048,45 @@ class LeadPattern(BasePattern):
         except LeadRunCancelled:
             return self._cancelled(state)
         final_answer = self._consolidate(state)
+        if retry_failure:
+            final_answer += f"\n\nSearch retry stopped: {retry_failure}"
         complete = state.outcome == "complete" and not state.final_failed
         return ("success" if complete else "incomplete"), final_answer
+
+    def _search_retry(self, state: _LeadState) -> tuple[dict[str, str] | None, str]:
+        """Retry only an explicitly blocked, completed search; checker errors remain Lead decisions."""
+        last = state.tasks[-1] if state.tasks else None
+        if not last or not last.get("search_retry_eligible"):
+            return None, ""
+        agent = last["agent"]
+        micro_id = state.nodes.get(agent, {}).get("search_retry_micro")
+        count = state.search_retries.get(agent, 0)
+        strategies = ("synonyms", "use-case", "industry")
+        if not micro_id or count >= len(strategies) or agent not in state.allowed_next():
+            return None, ""
+        state.search_retries[agent] = count + 1
+        queries = [q for task in state.tasks if task["agent"] == agent for q in task.get("search_queries", [])]
+        definition = micro_host.definitions(state.squad_id or None).get(micro_id)
+        if definition is None or definition.role != "worker" or definition.skills != ["research-query-rephrase"] \
+                or definition.commands != ["rephrase_query"]:
+            return None, f"Search retry micro agent '{micro_id}' is missing or is not the query rephrase worker."
+        strategy = strategies[count]
+        host = _SearchRetryMicroHost(micro_host, state.run.trace_id, agent, state.objective, strategy, queries)
+        task = (f"Original topic: {state.objective}\nStrategy: {strategy}\n"
+                f"Previously searched phrases (JSON): {json.dumps(queries, ensure_ascii=False)}\n"
+                "Propose one distinct search query preserving the original topic.")
+        items = micro_agents.items_for(definition, "", task=task)
+        result = micro_agents.run_micro(definition, items, host, task=task)
+        if result.status != "pass" or not host.query:
+            return None, f"Search retry {strategy} failed: {'; '.join(result.reasons()) or result.status}"
+        squad_scratchpad.post(state.run.trace_id, micro_id, "note", f"Search retry: {strategy}",
+                              f"Validated query: {host.query}\nThis query has not been searched yet.")
+        state.run.add_step(micro_id, "SEARCH_RETRY", "SUCCESS", f"{strategy}: {host.query}")
+        return {"action": "delegate", "agent": agent,
+                "task": f"Search this exact phrase using internet_Search_URL_finder: {host.query}\n"
+                        "Check relevant sources for access and return only tool-confirmed evidence.",
+                "expected_output": "A source-backed discovery result or an explicit blocked reason.",
+                "retry_query": host.query}, ""
 
     @staticmethod
     def _check_cancel(state: _LeadState) -> None:
@@ -4348,6 +4433,8 @@ class LeadPattern(BasePattern):
             "task": decision["task"], "expected_output": decision["expected_output"], "status": "running",
             "started_at": _now(), "ended_at": "", "result_entry_id": "", "error": "",
         }
+        if decision.get("retry_query"):
+            task["retry_query"] = decision["retry_query"]
         state.tasks.append(task)
         self._prepare_task(state, task)
         child = f"\n\nSquad run: {task['child_trace_id']}" if task.get("child_trace_id") else ""
@@ -4360,6 +4447,8 @@ class LeadPattern(BasePattern):
                  "artifacts": self._artifact_mark(run.trace_id), "entry": int(task_entry.get("seq") or 0)}
         with telemetry_bus.task_context(task["id"]):
             output, error = self._run_task(state, task, previous)
+        if state.nodes.get(agent, {}).get("search_retry_micro"):
+            error = self._search_retry_evidence(task, error, tool_results(run.trace_id)[marks["evidence"]:])
         notes = self._task_notes(run.trace_id, agent, int(task_entry.get("seq") or 0), output or "")
         task["ended_at"] = _now()
         if error is None:
@@ -4395,6 +4484,32 @@ class LeadPattern(BasePattern):
         run.add_step(agent, "SUBAGENT_EXECUTION", "SUCCESS" if error is None else "ERROR",
                      f"{task['id']}: {agent}", error_reason=task["error"] or None)
         self._task_event(state, task)
+
+    @staticmethod
+    def _search_retry_evidence(task: dict[str, Any], error: Exception | None, evidence: tuple) -> Exception | None:
+        queries = []
+        completed = False
+        for item in evidence:
+            if item.agent != task["agent"] or item.tool != "internet_Search_URL_finder":
+                continue
+            try:
+                args, result = json.loads(item.args), json.loads(item.content)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(args, dict) and isinstance(args.get("search_term"), str):
+                queries.append(args["search_term"])
+            primary = result.get("primary_search", {}) if isinstance(result, dict) else {}
+            if isinstance(primary, dict) and primary.get("status") in ("results", "no_results") \
+                    and not primary.get("budget_exhausted"):
+                completed = True
+        task["search_queries"] = queries
+        if task.get("retry_query") and task["retry_query"] not in queries and not isinstance(error, AgentTurnStopped):
+            return RuntimeError(f"The retry did not search the required query: {task['retry_query']}"
+                                + (f" (original failure: {error})" if error else ""))
+        task["search_retry_eligible"] = bool(
+            isinstance(error, MemberBlocked) and str(error).startswith("BLOCKED: NO_USABLE_SOURCES")
+            and completed and queries)
+        return error
 
     # --- Records: task artifacts and the code-built handoff (orchestration_engine) ---------
 

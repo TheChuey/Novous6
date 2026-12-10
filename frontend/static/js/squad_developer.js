@@ -1338,6 +1338,10 @@ export function renderSquadDeveloper(container, payload = null) {
           + 'back to the writer. It compares every reference’s DOI or URL with what the tools really returned in this '
           + 'run, and finds references listed twice and in-text citations with no reference. On any problem the task '
           + 'fails and the Lead can send the writer back: the writer is shown the list of problems. No model is involved.',
+        'build-topic-plan': 'Put it last, before FINISH, with an edge into it from the agent that chooses sources and '
+          + 'edges back to that agent and to the subtopic planner. The source planner is given each subtopic with its '
+          + 'candidate sources. It writes the topic plan from the breakdown and choices the tools accepted, so no call '
+          + 'or URL is written by a model, and fails when a subtopic has no sources. No model is involved.',
       }[agent.agent_id];
       return `${inspectorHead(step ? step.name : agent.agent_id, agent, false)}
         <p class="small text-muted">${step ? esc(step.role) : 'A programmatic step: Novous runs it itself, so it has no prompt or tools.'}</p>

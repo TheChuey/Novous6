@@ -1,0 +1,16 @@
+id: research-tool-check
+name: Research tool evidence check
+role: checker
+focus: Check that the research result faithfully reports actual tool results and identifies unsupported links.
+tools: [audit_tool_calls, check_claimed_tools, check_links, check_page_results]
+always_run: [audit_tool_calls, check_claimed_tools, check_links, check_page_results]
+fail_when: [audit_tool_calls.error, check_claimed_tools.invented, check_links.unverified, check_page_results.error]
+quotes_from: evidence
+strict: true
+input: work
+max_items: 1
+policy: {attempts: 2, on_exhausted: fail}
+example: |
+  Item: "A source was retrieved."
+  Evidence: "The sub-agent called no tools in this turn."
+  Answer: {"verdict": "fail", "reason": "No tool was called", "quotes": ["The sub-agent called no tools in this turn."]}

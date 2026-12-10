@@ -1,0 +1,16 @@
+id: research-search-check
+name: Research search check
+role: checker
+focus: Check that the discovery agent used a real search result.
+tools: [check_search_results]
+always_run: [check_search_results]
+fail_when: [check_search_results.error]
+quotes_from: evidence
+strict: true
+input: work
+max_items: 1
+policy: {attempts: 2, on_exhausted: fail}
+example: |
+  Item: "A source was discovered."
+  Evidence: "No successful internet_Search_URL_finder result was recorded in this turn."
+  Answer: {"verdict": "fail", "reason": "No successful search was recorded", "quotes": ["No successful internet_Search_URL_finder result was recorded in this turn."]}

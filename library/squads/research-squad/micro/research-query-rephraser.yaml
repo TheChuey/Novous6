@@ -1,0 +1,14 @@
+id: research-query-rephraser
+name: Research query rephraser
+role: worker
+focus: >-
+  Propose one distinct search query using the requested retry strategy. Preserve the original topic's
+  essential concepts and use no invented facts. Provide the original topic, the proposed query, the
+  requested strategy, the exact core technical term as anchor (for an AI agent topic use "AI agent"),
+  and all previous search phrases to the command.
+tools: []
+input: task
+max_items: 1
+policy: {attempts: 2, on_exhausted: error}
+skills: [research-query-rephrase]
+commands: [rephrase_query]

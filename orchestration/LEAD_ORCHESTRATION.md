@@ -1100,7 +1100,9 @@ Micro agents are small LLM helpers with one job each. They are attached to a squ
 - **An editor's edit passes:** the edit becomes the work, through `state.work_texts`.
 - **`unclear` or `error`:** adds a "Micro agent notes" line to the result.
 - **`quotes_from: evidence`:** a checker's quotes must come from the tool evidence, not from the sub-agent's result. When such a checker passes, its first quote is added to the result the Lead reads, under "Verified by micro agents (quoted from the tool results)". It is not added to the work itself (`state.outputs`), which Save to file writes.
-- **`fail_when`:** a definition can name `tool.field` findings of its `always_run` micro tools, such as `check_claimed_tools.invented`. When one is set, Python fails the item without asking the model.
+- **`fail_when`:** a definition can name `tool.field` findings of its `always_run` micro tools, such as `check_claimed_tools.invented`. When one is set, Python fails the item without asking the model. `pass_when` is its mirror for checkers: when
+  no `fail_when` rule fired and every `pass_when` field (such as `check_topic_plan.found`) is set, Python passes
+  the item without asking the model, so a model cannot overrule a conclusive tool.
 - **Not run:** a reply that opens with `BLOCKED` or that ran out of tool rounds fails the task before the micro agents run.
 
 **The Lead's pairs:** after every sub-agent result, each pair runs in parallel on it. Python compares the two answers, and the summary ("they AGREE" or "they DISAGREE", with both answers) is added to the Lead's notes. Pairs are not pipeline nodes, so delegation is unchanged.

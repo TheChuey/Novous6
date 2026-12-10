@@ -1,1 +1,30 @@
-{}
+{
+  "3ebd2848-c025-40fe-a6ef-bd27bdb4e78c": {
+    "step": 0,
+    "name": "",
+    "title": "",
+    "invocation_rules": "Research Lead: understand the request, define objectives and research questions, delegate Discovery, Extraction, Document Processing, Analysis, and Verification, coordinate missing evidence and targeted follow-up, and produce an evidence-based report separating source content, interpretation, findings, and verification status.",
+    "parameters": [],
+    "logic_text": "",
+    "packages": [],
+    "internal_modules": [],
+    "output_schema_text": "",
+    "model": "qwen2.5-coder:14b",
+    "generated_code": "",
+    "updated_at": "2026-12-10T04:36:16.540764+00:00"
+  },
+  "6ea04b0f-02a8-4745-8ab5-2ce95afda60f": {
+    "step": 0,
+    "name": "",
+    "title": "",
+    "invocation_rules": "Research Lead: understand the request, define objectives and research questions, delegate Discovery, Extraction, Document Processing, Analysis, and Verification, coordinate missing evidence and targeted follow-up, and produce an evidence-based report separating source content, interpretation, findings, and verification status.",
+    "parameters": [],
+    "logic_text": "",
+    "packages": [],
+    "internal_modules": [],
+    "output_schema_text": "",
+    "model": "qwen2.5-coder:14b",
+    "generated_code": "",
+    "updated_at": "2026-12-10T04:36:48.686782+00:00"
+  }
+}

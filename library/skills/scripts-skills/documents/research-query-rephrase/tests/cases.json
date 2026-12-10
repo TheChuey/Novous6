@@ -1,0 +1,62 @@
+[
+  {
+    "name": "a new synonym query is returned",
+    "command": "rephrase_query",
+    "args": {
+      "topic": "AI agent consultation business",
+      "candidate": "AI agent consulting services",
+      "strategy": "synonyms",
+      "anchor": "AI agent",
+      "previous_queries": "[\"AI agent consultation business\"]"
+    },
+    "expect": {"status": "PASS", "output_contains": "AI agent consulting services (strategy: synonyms)"}
+  },
+  {
+    "name": "a repeated query is blocked",
+    "command": "rephrase_query",
+    "args": {
+      "topic": "AI agent consultation business",
+      "candidate": "  AI AGENT consulting services  ",
+      "strategy": "use-case",
+      "anchor": "AI agent",
+      "previous_queries": "[\"AI agent consulting services\"]"
+    },
+    "expect": {"status": "BLOCKED", "output_contains": "candidate repeats"}
+  },
+  {
+    "name": "an unknown strategy is blocked",
+    "command": "rephrase_query",
+    "args": {
+      "topic": "AI agent consultation business",
+      "candidate": "AI agent consulting services",
+      "strategy": "random",
+      "anchor": "AI agent",
+      "previous_queries": "[]"
+    },
+    "expect": {"status": "BLOCKED", "output_contains": "strategy must be"}
+  },
+  {
+    "name": "malformed previous searches are blocked",
+    "command": "rephrase_query",
+    "args": {
+      "topic": "AI agent consultation business",
+      "candidate": "AI agent consulting services",
+      "strategy": "synonyms",
+      "anchor": "AI agent",
+      "previous_queries": "not a list"
+    },
+    "expect": {"status": "BLOCKED", "output_contains": "previous_queries must be"}
+  },
+  {
+    "name": "a query dropping the topic anchor is blocked",
+    "command": "rephrase_query",
+    "args": {
+      "topic": "AI agent consultation business",
+      "candidate": "AI assistant consultation business",
+      "strategy": "synonyms",
+      "anchor": "AI agent",
+      "previous_queries": "[]"
+    },
+    "expect": {"status": "BLOCKED", "output_contains": "anchor must occur"}
+  }
+]

@@ -47,7 +47,9 @@ The generic prompt adds the rules that keep a small model honest:
 | `tools` | 0–5 of its own tools. A finder needs at least one. |
 | `always_run` | The micro tools from `tools` that Python runs on every item before the answer. They must be auto tools. |
 | `quotes_from` | `any` (default): a checker may quote the item, its evidence or the task. `evidence`: its quotes, and the links and numbers in its reason, must come from the evidence alone, so a pass cannot rest on the sub-agent's own words. In a Lead squad, such a checker's passing quote is shown to the Lead with the result. |
+| `strict` | Optional checker-only boolean (default `false`). When true, `unclear`, `error`, nothing to check, or an automatic checker-tool failure fails the sub-agent task instead of becoming a note. |
 | `fail_when` | `tool.field` rules over `always_run` outputs. When one of those outputs has that field set (a non-empty list, text or true), **Python fails the item without asking the model**. For example, `check_claimed_tools.invented` fails a result that names a tool it never called, and `audit_tool_calls.error` fails a result whose turn called no tools. |
+| `pass_when` | Checkers only: `tool.field` rules over `always_run` outputs. When no `fail_when` rule fired and every `pass_when` field is set, **Python passes the item without asking the model**, quoting those fields. Use it when the tool's answer is the whole verdict, so a model cannot overrule it: Topic Explorer's `topic-plan-check` passes on `check_topic_plan.found`. |
 | `policy` | `{attempts: 2, on_exhausted: error}` by default, the same as `novous_steps.POLICY`. |
 
 ## What Python checks
@@ -57,6 +59,7 @@ The generic prompt adds the rules that keep a small model honest:
 - **A micro agent's own tool call:** checked against the tool's docstring (arguments, then the output shape), as in `novous_steps`.
 - **`tool_calls` input:** if a result names a tool that was not called in the turn, the item fails **without asking the model**.
 - **`fail_when`:** a conclusive finding of an `always_run` micro tool fails the item **without asking the model**, for any input kind.
+- **`pass_when`:** when no `fail_when` rule fired and every `pass_when` field is set, the item passes **without asking the model**.
 
 A failed check is sent back to the micro agent. When the policy's attempts are used up, the item ends with `on_exhausted`.
 
@@ -90,7 +93,7 @@ Its first argument, `ctx` (`schemas_micro_agents.ToolContext`), is the run's evi
 
 | Category | Tools |
 | --- | --- |
-| Tool calls | `audit_tool_calls`, `check_claimed_tools`, `check_result_counts` |
+| Tool calls | `audit_tool_calls`, `check_claimed_tools`, `check_result_counts`, `check_search_results`, `check_page_results` |
 | Evidence | `search_evidence`, `verify_quotes`, `verify_numbers`, `check_links` |
 | Citations | `check_citations`, `list_citable_sources` (these reuse the novous_steps citation code) |
 | Code | `check_python_syntax`, `check_imports`, `list_undefined_names` |

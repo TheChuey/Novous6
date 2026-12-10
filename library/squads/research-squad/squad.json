@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "id": "research-squad",
+  "name": "Research Squad",
+  "description": "Conducts structured, evidence-based internet research with discovery, extraction, document processing, analysis, and verification.",
+  "objective": "Conduct structured internet research and produce an evidence-based report with preserved sources and verification status.",
+  "pattern": "lead",
+  "lead": "research-squad-lead",
+  "members": [
+    "discovery-agent",
+    "extraction-agent",
+    "document-processing-agent",
+    "analysis-agent",
+    "verification-agent"
+  ],
+  "pipeline": {
+    "nodes": [
+      {
+        "agent": "discovery-agent",
+        "max_calls": 4,
+        "search_retry_micro": "research-query-rephraser"
+      },
+      {
+        "agent": "extraction-agent"
+      },
+      {
+        "agent": "document-processing-agent"
+      },
+      {
+        "agent": "analysis-agent"
+      },
+      {
+        "agent": "verification-agent"
+      }
+    ],
+    "edges": [
+      [
+        "START",
+        "discovery-agent"
+      ],
+      [
+        "discovery-agent",
+        "extraction-agent"
+      ],
+      [
+        "extraction-agent",
+        "document-processing-agent"
+      ],
+      [
+        "extraction-agent",
+        "analysis-agent"
+      ],
+      [
+        "document-processing-agent",
+        "analysis-agent"
+      ],
+      [
+        "analysis-agent",
+        "verification-agent"
+      ],
+      [
+        "verification-agent",
+        "FINISH"
+      ],
+      [
+        "verification-agent",
+        "discovery-agent"
+      ]
+    ],
+    "limits": {
+      "max_cycles": 16
+    },
+    "layout": {
+      "research-squad-lead": {
+        "x": 450.0,
+        "y": 60.0
+      },
+      "START": {
+        "x": 60.0,
+        "y": 290.0
+      },
+      "discovery-agent": {
+        "x": 194.0,
+        "y": 210.0
+      },
+      "extraction-agent": {
+        "x": 281.0,
+        "y": 334.0
+      },
+      "document-processing-agent": {
+        "x": 430.0,
+        "y": 205.0
+      },
+      "analysis-agent": {
+        "x": 531.0,
+        "y": 396.0
+      },
+      "verification-agent": {
+        "x": 649.0,
+        "y": 209.0
+      },
+      "FINISH": {
+        "x": 820.0,
+        "y": 290.0
+      }
+    },
+    "micro": {
+      "discovery-agent": [
+        "research-tool-check",
+        "research-search-check",
+        "tool-call-tester"
+      ],
+      "extraction-agent": [
+        "research-tool-check",
+        "tool-call-tester"
+      ],
+      "analysis-agent": [
+        "research-evidence-check",
+        "fact-checker"
+      ],
+      "verification-agent": [
+        "research-evidence-check",
+        "citation-checker"
+      ]
+    }
+  }
+}

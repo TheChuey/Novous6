@@ -56,7 +56,7 @@ def verify_quotes(ctx, quotes: str) -> str:
 
     quotes: a JSON list of quotes, or one quote per line. Case, accents, spacing and wrapping
     quotation marks are ignored, and "…" may stand for left-out words. Returns JSON:
-    {results: [{quote, found, tool}], error?}.
+    {results: [{quote, found, tool}], unsupported: [str], error?}.
     """
     items = quotes if isinstance(quotes, list) else []
     if isinstance(quotes, str):
@@ -66,7 +66,7 @@ def verify_quotes(ctx, quotes: str) -> str:
         except json.JSONDecodeError:
             items = [line for line in quotes.splitlines() if line.strip()]
     items = [str(q).strip() for q in items if str(q).strip()]
-    out = {"results": []}
+    out = {"results": [], "unsupported": []}
     if not items:
         out["error"] = "Give at least one quote."
         return json.dumps(out, ensure_ascii=False)
@@ -75,6 +75,8 @@ def verify_quotes(ctx, quotes: str) -> str:
         pieces = [steps.normalise(p) for p in re.split(r"\s*(?:…|\.\.\.)\s*", quote.strip("\"“”'‘’ ")) if p.strip()]
         tool = next((name for name, text in texts if pieces and all(p in text for p in pieces)), "")
         out["results"].append({"quote": quote, "found": bool(tool), "tool": tool})
+        if not tool:
+            out["unsupported"].append(quote)
     return json.dumps(out, ensure_ascii=False)
 
 
@@ -105,10 +107,10 @@ def check_links(ctx, text: str) -> str:
     """Check that every link and DOI in a text was returned by a tool in this run.
 
     text: the text to check. Links are compared without http(s)://, www. and a trailing slash;
-    DOIs case-insensitively. Returns JSON: {links: [{link, found, tool}], error?}.
+    DOIs case-insensitively. Returns JSON: {links: [{link, found, tool}], unverified: [str], error?}.
     """
     text = str(text or "")
-    out = {"links": []}
+    out = {"links": [], "unverified": []}
     if not text.strip():
         out["error"] = "Give the text to check."
         return json.dumps(out, ensure_ascii=False)
@@ -125,6 +127,8 @@ def check_links(ctx, text: str) -> str:
         key = plain(link)
         tool = next((name for name, source in sources if key in re.sub(r"https?://(www\.)?", "", source)), "")
         out["links"].append({"link": link, "found": bool(tool), "tool": tool})
+        if not tool:
+            out["unverified"].append(link)
     return json.dumps(out, ensure_ascii=False)
 
 

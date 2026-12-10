@@ -1,0 +1,16 @@
+id: research-evidence-check
+name: Research evidence check
+role: checker
+focus: Check that the result's factual claims and quotations are supported by actual source content returned by tools.
+tools: [search_evidence, check_links]
+always_run: [search_evidence, check_links]
+fail_when: [check_links.unverified]
+quotes_from: evidence
+strict: true
+input: work
+max_items: 1
+policy: {attempts: 2, on_exhausted: fail}
+example: |
+  Item: "A source confirms the claim."
+  Evidence: "No supporting source content was returned."
+  Answer: {"verdict": "fail", "reason": "The source content is missing", "quotes": ["No supporting source content was returned."]}

@@ -45,9 +45,13 @@ class MicroAgentDef:
     # "tool.field" rules: when an always_run tool's JSON output has that field set (a non-empty list,
     # text or true), Python fails the item without asking the model, e.g. check_claimed_tools.invented.
     fail_when: list[str] = field(default_factory=list)
+    # "tool.field" rules for checkers: when no fail_when rule fired and every pass_when rule's field is set,
+    # Python passes the item without asking the model, e.g. check_topic_plan.found.
+    pass_when: list[str] = field(default_factory=list)
     # Where a checker's quotes must come from: "any" (the item, its evidence or the task) or "evidence"
     # (only the evidence), so a pass cannot rest on the sub-agent's own words.
     quotes_from: str = "any"
+    strict: bool = False                # checker must pass; unclear, error, or no items fails the group
     # Skills it runs ("<kind>/<category>/<skill>", from squad/ or micro-agents/) and the commands it must run,
     # in order ("name" or "<skill-id>:name"): a worker needs both; a checker with them is a tester.
     skills: list[str] = field(default_factory=list)
