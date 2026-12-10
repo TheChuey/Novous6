@@ -133,7 +133,8 @@ export function renderRunsView(container, payload = null) {
     recent.innerHTML = recentRuns.map(run => `
       <li><button type="button" class="sq-link" data-trace="${esc(run.traceId)}">${esc(run.squadName)}</button>
         <span class="badge ${run.status === 'error' ? 'badge-danger' : run.status === 'running' ? 'badge-warning' : 'badge-success'}">${esc(run.status)}</span>
-        <span class="text-muted small">${esc(run.pattern)} · ${esc(run.time)}</span></li>`).join('')
+        <span class="text-muted small">${esc(run.pattern)} · ${esc(run.time)}</span>
+        ${run.traceId ? `<a class="small" href="/run-inspector?run=${encodeURIComponent(run.traceId)}" target="_blank" rel="noopener">Inspect</a>` : ''}</li>`).join('')
       || '<li class="text-muted small">No runs yet.</li>';
   }
 
@@ -188,6 +189,8 @@ export function renderRunsView(container, payload = null) {
         ${codeChange?.fileExists && codeChange.changedLines.length
           ? `<button type="button" class="btn btn-sm" data-act="review">View ${esc(codeChange.path)} (${codeChange.changedLines.length} changed lines)</button>` : ''}
         <button type="button" class="btn btn-sm" data-act="open-squad">Open squad</button>
+        <a class="btn btn-sm" href="/run-inspector?run=${encodeURIComponent(traceId)}" target="_blank" rel="noopener"
+           title="Opens in a new tab">Inspect run ↗</a>
       </div>
       <pre class="sq-pre hidden" data-role="scratchpad"></pre>`;
     resultBox.dataset.squad = result.squad_id || '';

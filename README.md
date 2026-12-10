@@ -7,6 +7,10 @@ It is NovousV3 cut down to the squad pipeline and the tabs that support it, with
 every backend component split into interface, schemas and logic files
 (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 
+**Novous5-v1** (`E:\Novous5-v1`, git branch `v1`) is the rebuild in progress. It adds the Orchestration
+Engine (`orchestration_engine/`): stored artifacts, code-built handoff records, a persistent run archive
+with every exact model request, and the Run Inspector page. `E:\Novous5` stays the baseline.
+
 ## Run locally
 
 ```bash
@@ -16,6 +20,18 @@ python server.py
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The default host and port
 can be changed with `PROJECT_MANAGER_HOST` and `PROJECT_MANAGER_PORT`.
+
+To run Novous5-v1 next to the baseline app (PowerShell), give it its own port and leave RAG-Memory to the
+baseline:
+
+```powershell
+cd E:\Novous5-v1
+$env:PROJECT_MANAGER_PORT='8001'; $env:NOVOUS_RAG_AUTOSTART='0'; $env:NOVOUS_RAG_STOP_WITH_NOVOUS='0'; python server.py
+```
+
+Then open [http://127.0.0.1:8001](http://127.0.0.1:8001). Both apps share one Ollama, the sandbox and the
+RAG-Memory folder: never run squads in both at once, and never reset the sandbox from one while the other
+is in use.
 
 Agent inference uses the configured Ollama models. Start Ollama and make sure
 the models selected in Novous are available before running agents. The web
@@ -37,6 +53,10 @@ either page.
 Around them (Runs, Tools, Inventory, Knowledge, File Manager and MCP Servers are in the Support menu):
 
 - **Runs:** Follow squad runs live, read their scratchpads and view the files they changed.
+- **Run Inspector** (Novous5-v1, `/run-inspector`, opens in a new tab from the Support menu, the Runs view
+  and the squad scratchpad): one run's timeline, context windows (prepared and exactly as sent),
+  scratchpad, artifacts and data routing, and its final answer full-screen. It keeps working after a
+  restart.
 - **Skills:** Fixed Python scripts that an agent runs with the `run_skill` tool instead of writing code.
   Each skill is one `library/skills/<name>.md` plus its folder `library/skills/scripts-skills/<section>/<name>/`;
   `library/skills/TOC.md` lists them all by section (the `checks` section holds the anti-hallucination
@@ -62,6 +82,7 @@ do not coordinate with other Novous processes or external Ollama clients.
 | --- | --- |
 | `core_engine/` | Agent runtime, tools, model integration, and core APIs |
 | `orchestration/` | Squad execution, the code-squad pipeline, the Manager (`logic_manager.py`, prompt template in `templates/`), and run telemetry |
+| `orchestration_engine/` | Novous5-v1: the Orchestration Engine's six capabilities (artifacts, execution, telemetry with the Run Inspector; context, scratchpad and router are skeletons). See [ARCHITECTURE.md](ARCHITECTURE.md), "Orchestration Engine". |
 | `squads/` | Squad definitions, squad-folder management and the builder's Prompt Starter |
 | `library/` | Agent (`.md`) and sub-agent (`.yaml`) definitions in `squads/`, `agents/` and `uncategorized/` subfolders; `manager/` holds the Manager (`manager.json` and its agent file) once it is saved |
 | `ragMemory/` | Doorway to the standalone RAG-Memory app (`rag_folder` in `path_change/paths.json`, now `C:\Rag-memory`): same knowledge functions and `/api/rag/*` routes, served by its daemon |
@@ -86,7 +107,7 @@ Files that the running app does not need live next to it, in `E:\Novous5-misc`:
 The tests live in `E:\Novous5-misc\tests`. Run them from the app folder:
 
 ```bash
-cd E:\Novous5
+cd E:\Novous5        # or E:\Novous5-v1: the shared tests serve both apps
 python -m pytest E:\Novous5-misc\tests
 node --test "E:/Novous5-misc/tests/test_*.mjs"
 ```

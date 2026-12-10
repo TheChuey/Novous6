@@ -166,6 +166,12 @@ Webpage Developer: design_architect → choose_assets_folder → window pre-fill
      standalone runs don't default to an old handoff.
    - A run with a scripted `assets_folder` answers without a window, as before.
 
+5. **As an artifact** (Novous5-v1). `_handoff` also stores the deliverable as a `manager_handoff` artifact
+   in the Manager's run, derived from the squad's `last_work_artifact_id`. The next brief adds
+   `input_artifact_id` (the first brief is unchanged). In the next squad's run, a member with `read_artifact`
+   gets an `input_copy` of it and is told where the cut input continues. The Run Inspector follows the
+   lineage across the runs.
+
 **Not handed over yet (ideas):**
 - a cumulative folder with every earlier squad's result, not only the previous one;
 - pre-filling the project-folder window too (for example with the previous squad's output folder);

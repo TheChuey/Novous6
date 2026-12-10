@@ -21,7 +21,7 @@ and add to it after any real run that surprised you.
 
 | Document | Covers |
 | :--- | :--- |
-| [../orchestration/LESSONS_orchestration.md](../orchestration/LESSONS_orchestration.md) | Lead and Manager runs: the first Manager runs (2026-12-08), the handoff, squad metrics, and the open fixes |
+| [../orchestration/LESSONS_orchestration.md](../orchestration/LESSONS_orchestration.md) | Lead and Manager runs: the first Manager runs (2026-12-08), the handoff, squad metrics, Literature Review's checked graph, its first four test runs with times and context sizes (2026-12-09), the repeat rule, and the open fixes |
 | [WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md](WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md) | Real Webpage Developer runs (2026-12-05): working folders and permissions, reading supplied content, scripted runs. Some file paths in it predate later moves. |
 | FLASK_SQUAD_LEARNINGS.md | The Python Flask squad that first proved fixed skill commands (2026-12-04). The application guide links it, but the file is missing. |
 | SKILL_SOFTWARE_SQUAD_LEARNINGS.md | What building the Skill Software Squad taught, and a recipe for the next skills squad. The application guide links it, but the file is missing. |
@@ -43,13 +43,15 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
    - **Lesson:** keep verification in code: skill results, the check that a reply quotes only commands that
      ran, and Novous check steps. Never let a model's claim stand in for a check.
    - **Status:** addressed in the skill runner and the Lead's result checks. Open for consolidations that
-     claim work no task did.
+     claim work no task did: seen again in two of three blocked Literature Review runs on 2026-12-09
+     (orchestration lesson 5).
 3. **"Complete" must be earned in the graph, not claimed.**
    - **Seen in:** Literature Review finished "complete" with no citation check, because the check step was
      missing from its graph (orchestration lesson 3).
    - **Lesson:** a squad whose result must be checked needs the check as a Novous step on the only path to
      FINISH. Prompt instructions alone are skipped.
-   - **Status:** open (add `check-citations` back to Literature Review).
+   - **Status:** addressed 2026-12-08: Literature Review's only path to FINISH is now
+     review_writer → build-references → check-citations → FINISH (orchestration lesson 3).
 4. **A retry helps with chance, not with something missing.**
    - **Seen in:** a Webpage Developer member that skipped a required command succeeded when retried
      (2026-12-05). The Manager re-ran a squad whose missing content folder only the user could supply, and
@@ -71,7 +73,8 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
      warns when a prompt names a tool its agent doesn't have (for example "prompt still names factual_lookup").
    - **Lesson:** when a graph changes, check its Lead's prompt. A readiness check could flag steps a prompt
      names that the graph lacks.
-   - **Status:** open (an idea for Squad Developer's readiness check).
+   - **Status:** open (an idea for Squad Developer's readiness check). The Literature Review case is fixed:
+     its graph now has the step its prompt names.
 7. **Windows make long runs interactive.**
    - **Seen in:** a Manager run that included Webpage Developer asked for a project folder, a page type and a
      content folder, and asked again when the squad was retried.
@@ -129,3 +132,53 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       runs it counts.
     - **Status:** addressed 2026-12-08 in `SquadRegistry.record_squad_run`. Counts saved before the fix stay
       as they were.
+
+## Working with outside sources
+
+15. **Check each outside source live before a squad depends on it.**
+    - **Seen in:** adding PubMed Central, World Bank reports, NASA NTRS, SEC EDGAR and AP/Reuters news to
+      `factual_lookup` (2026-12-08). The offline tests passed, but live calls showed:
+      - PMC article pages answer bots with a captcha, Europe PMC's PDF links answer 403, and its search API
+        timed out or answered empty 3 times in 4: NCBI's own API is the dependable route, and PMC full text
+        can't be read;
+      - NCBI lists PMC's newest papers first unless the search asks for `sort=relevance`;
+      - GDELT answered 429 to most calls even 15 seconds apart, so AP and Reuters now come from the news
+        search engine first, with GDELT as the fallback;
+      - Reuters forbids reading its pages (robots.txt and HTTP 401), so its articles are cited from their
+        snippets and never offered to the page reader;
+      - NTRS sends its PDFs from a signed S3 link whose bucket answers 403 for robots.txt, and World Bank PDFs
+        redirect to another host. Both broke reading or matching a PDF to its record until handled;
+      - a single author written "Surname, Given" was split in two by the comma.
+    - **Lesson:** an outside source's behaviour (rate limits, robots.txt, redirects, name formats, default
+      sort order) only shows on live calls. Before wiring a source into a squad, call it live and run its
+      results through the whole chain (lookup, page reading, Build references, Check citations). Then turn
+      each surprise into an offline test.
+    - **Status:** addressed for these five sources; offline tests in the test suite (`test_web_tools.py`,
+      `test_novous_steps.py`) cover each case above.
+
+## Lead squads on the real model
+
+16. **A small model copies the nearest text; it does not compose what a rule describes.**
+    - **Seen in:** four Literature Review runs (2026-12-09, orchestration lessons 8 and 11). The Lead's prompt
+      says to turn the request into a three-to-six-word phrase and use it in every task. Instead the Lead
+      copied each finder's role description, field list included, into the task. The one correct phrase was
+      the prompt's own worked example. The finders left out the optional `Read:` lines in their output format.
+    - **Lesson:** put the exact words a model must write where it writes them (a task template, a required
+      line). Keep words you don't want searched for out of the descriptions it reads. A value every step needs,
+      such as the search phrase, is safer carried in a field or by code than restated by the model.
+    - **Status:** open (orchestration lessons 8 and 11 give the proposed fixes).
+17. **Every step in a graph needs a way forward when its output is useless.**
+    - **Seen in:** Literature Review's backup path, source_finder → url_finder → page_reader → review_writer.
+      When url_finder found only off-topic pages, the Lead finished blocked with eight good papers in hand,
+      rather than send junk to the page reader (orchestration lesson 9).
+    - **Lesson:** when drawing a graph, ask of each step what the Lead can do if the step returns nothing
+      useful. An optional step (such as reading pages) needs an arrow around it.
+    - **Status:** open for Literature Review.
+18. **A test that rewords what the prompt says hides rule conflicts.**
+    - **Seen in:** the Lead prompt says to send "Build the references" after every writer result. The squad's
+      test sent "Build the references again" the second time, so it passed, while the real Lead used the
+      prompt's words and was refused as a repeat until the run stopped (orchestration lesson 7).
+    - **Lesson:** script tests with the exact words the prompt tells the model to use, including on second
+      and third rounds.
+    - **Status:** addressed 2026-12-09: the repeat rule now lets a Novous step take the same task on new work,
+      and a test uses the prompt's exact words.

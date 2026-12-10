@@ -27,6 +27,8 @@ from scratchpadMemory.interface_scratchpadMemory import (
     available_scratchpad_pairs, chat_scratchpad, code_scratchpad, match_scratchpad_entries,
     scratchpad, squad_scratchpad,
 )
+from orchestration_engine.artifacts.interface_artifacts import READ_LIMIT as ARTIFACT_READ_LIMIT
+from orchestration_engine.artifacts.interface_artifacts import artifact_manager
 
 
 class FileReadLimitError(ValueError):
@@ -824,6 +826,34 @@ def clear_squad_scratchpad(kind: str = "", author: str = "") -> str:
     author = str(author or "").strip()
     removed = squad_scratchpad.clear_entries(trace_id, author=author, kind=kind)
     return json.dumps({"cleared": True, "removed": removed}, ensure_ascii=False)
+
+
+@tool(provider="artifacts")
+def read_artifact(artifact_id: str, offset: str = "0") -> str:
+    """Read a stored artifact of the current squad run (a whole web page or PDF, an earlier step's full result, a saved report) by its id, 8,000 characters at a time. Pass the artifact_id and offset exactly as your task or the previous reply gives them (for example A7 and 3000); while more remains, the reply ends with the next call to make. Returns JSON: {found, artifact_id, kind, title, source_url, offset, total_chars, content, next_offset?, hint?}."""
+    trace_id, _ = _active_squad_scratchpad()
+    start = _scratchpad_offset(offset)
+    wanted = str(artifact_id or "").strip().strip("\"'")
+    page = artifact_manager.read(wanted, run_id=trace_id, offset=start, limit=ARTIFACT_READ_LIMIT)
+    if page is None:
+        recent = artifact_manager.query(trace_id)[-12:]
+        return json.dumps({
+            "found": False,
+            "message": f"No artifact '{wanted}' in this run. Call read_artifact again with one of these ids exactly "
+                       "as written.",
+            "available": [{"artifact_id": artifact_manager.short_id(item["artifact_id"]), "kind": item["kind"],
+                           "title": item["title"]} for item in reversed(recent)],
+        }, ensure_ascii=False, indent=2)
+    meta = page["artifact"]
+    shown = (artifact_manager.short_id(meta["artifact_id"]) if meta["run_id"] == trace_id else meta["artifact_id"])
+    result = {"found": True, "artifact_id": shown, "kind": meta["kind"], "title": meta["title"],
+              "source_url": meta.get("source_url", ""), "offset": page["offset"],
+              "total_chars": page["total_chars"], "content": page["content"]}
+    if page["next_offset"] is not None:
+        result["next_offset"] = page["next_offset"]
+        result["hint"] = (f"More content. Call read_artifact with artifact_id '{shown}' and offset "
+                          f"'{page['next_offset']}'.")
+    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 def _caller_folder(caller_id: str) -> Path | None:

@@ -59,6 +59,10 @@ from orchestration.schemas_orchestration import (
 )
 from ragMemory import interface_ragMemory as rag
 from scratchpadMemory.interface_scratchpadMemory import code_scratchpad, scratchpad, squad_scratchpad
+# Orchestration Engine capabilities (orchestration_engine/): each through its own doorway, never each other.
+from orchestration_engine.artifacts.interface_artifacts import artifact_manager
+from orchestration_engine.execution.interface_execution import execution_engine
+from orchestration_engine.telemetry.interface_telemetry import telemetry_suite
 
 RAG_RETRIEVER_ID = "rag-retriever"
 CODE_SQUAD_ID = "code-squad"
@@ -174,7 +178,8 @@ _EVENT_DATA_KEYS = {
     # child_trace_id: the run a Manager task started for a squad (orchestration/MANAGER_ORCHESTRATION.md).
     "TASK_STATUS": {"task_id", "agent_id", "status", "cycle", "child_trace_id"},
     # One per model call of a Lead run (each member tool round, each Lead call): the live gauge.
-    "CONTEXT_USAGE": {"agent_id", "task_id", "round", "estimated_tokens", "num_ctx", "percent"},
+    # request_id: the call's exact request in the run archive (orchestration_engine telemetry).
+    "CONTEXT_USAGE": {"agent_id", "task_id", "round", "estimated_tokens", "num_ctx", "percent", "request_id"},
     # A new squad scratchpad entry during a run: the live viewer fetches it by version. The
     # entry's text stays in the local scratchpad and never crosses the stream.
     "SCRATCHPAD_ENTRY": {"entry_id", "kind", "author", "version"},
@@ -211,6 +216,8 @@ SQUAD_RUN_CONSTRAINT = (
 _TRACE_CONTEXT: ContextVar[tuple[str, str] | None] = ContextVar(
     "orchestration_trace_context", default=None
 )
+# The Lead task running in this thread (T1, T2, ...), so tools can file what they store under it.
+_TASK_CONTEXT: ContextVar[str] = ContextVar("orchestration_task_context", default="")
 
 
 def _bounded_text(value: Any, limit: int = 300) -> str:
@@ -246,7 +253,11 @@ class TelemetryBus:
         max_events_per_trace: int = 500,
         max_listeners_per_trace: int = 8,
         max_listeners: int = 32,
+        archive: Any = None,
     ):
+        # archive: the run archive (orchestration_engine telemetry) each event is also written to, so runs
+        # survive a restart. Only the app's own bus has one; buses made in tests keep everything in memory.
+        self._archive = archive
         self._max_traces = max_traces
         self._max_events_per_trace = max_events_per_trace
         self._max_listeners_per_trace = max_listeners_per_trace
@@ -298,7 +309,7 @@ class TelemetryBus:
         if key == "flags":
             return ",".join(_safe_identifier(flag) for flag in value[:12]) if isinstance(value, list) else ""
         if key in {"tool_name", "subagent_id", "squad_id", "agent_id", "step", "task_id", "entry_id", "author",
-                   "child_trace_id"}:
+                   "child_trace_id", "request_id"}:
             return _safe_identifier(value)
         if key == "kind":
             return value if value in squad_scratchpad.KINDS else "unknown"
@@ -384,7 +395,17 @@ class TelemetryBus:
             self._evict_old_traces()
             for listener in listeners:
                 self._offer(listener, event)
-            return event
+        if self._archive is not None and not live_only:
+            try:
+                self._archive.record_event(event)  # outside the lock: a slow disk never holds up the stream
+            except Exception:
+                pass  # archiving must never break a run
+        return event
+
+    def last_sequence(self, trace_id: str) -> int:
+        """The newest event's sequence number in a trace (0 when it has none)."""
+        with self._lock:
+            return self._sequence.get(trace_id, 0)
 
     def has_trace(self, trace_id: str) -> bool:
         with self._lock:
@@ -484,6 +505,18 @@ class TelemetryBus:
     def current_context(self) -> tuple[str, str] | None:
         return _TRACE_CONTEXT.get()
 
+    @contextmanager
+    def task_context(self, task_id: str) -> Iterator[None]:
+        """Mark the Lead task (T1, T2, ...) running in this thread; current_context() is unchanged."""
+        token = _TASK_CONTEXT.set(str(task_id or ""))
+        try:
+            yield
+        finally:
+            _TASK_CONTEXT.reset(token)
+
+    def current_task(self) -> str:
+        return _TASK_CONTEXT.get()
+
 
 _LEVEL_RANK = {"ok": 0, "warn": 1, "crit": 2}
 _FAILURE_KEYS = ("unknown_tool", "bad_arguments", "tool_error", "model_error", "no_tool_call")
@@ -580,15 +613,47 @@ def summarize_agent_usage(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# --- Orchestration Engine records: exact model requests and artifacts ------------------
+# Both go through the capabilities' own doorways; a recording failure never breaks a run.
+
+def record_model_request(trace_id: str, agent_id: str, task_id: str, call_key: str, request: dict[str, Any],
+                         round_index: int) -> str | None:
+    """Archive one model request exactly as sent (orchestration_engine telemetry); returns its id or None."""
+    try:
+        return telemetry_suite.record_request(trace_id, call_key, request, agent=agent_id, task_id=task_id,
+                                              round_index=round_index)
+    except Exception:
+        return None
+
+
+def request_recorder(trace_id: str, agent_id: str, task_id: str = "") -> Callable[[dict[str, Any], int], str | None]:
+    """An Agent.on_request callback for one agent turn: its calls are archived as one chain."""
+    call_key = f"{agent_id}:{uuid.uuid4().hex[:8]}"
+
+    def record(request: dict[str, Any], round_index: int) -> str | None:
+        return record_model_request(trace_id, agent_id, task_id, call_key, request, round_index)
+    return record
+
+
+def store_artifact(content: Any, **fields: Any) -> dict[str, Any] | None:
+    """Store content as an artifact of a run (orchestration_engine artifacts); None when not stored."""
+    try:
+        return artifact_manager.store(content, **fields)
+    except Exception:
+        return None
+
+
 # --- Run results ---------------------------------------------------------------------
 
 class OrchestrationRunResults:
-    """Bounded in-memory storage for completed workflow results."""
+    """Bounded in-memory storage for completed workflow results. With an archive (the app's own store), each
+    result is also written to the run archive and read back from it once memory no longer has it."""
 
-    def __init__(self, max_results: int = 100):
+    def __init__(self, max_results: int = 100, archive: Any = None):
         self._max_results = max_results
         self._results: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._lock = threading.RLock()
+        self._archive = archive
 
     def save(self, trace_id: str, result: dict[str, Any]) -> None:
         with self._lock:
@@ -596,11 +661,23 @@ class OrchestrationRunResults:
             self._results.move_to_end(trace_id)
             while len(self._results) > self._max_results:
                 self._results.popitem(last=False)
+        if self._archive is not None:
+            try:
+                self._archive.record_result(trace_id, result)
+            except Exception:
+                pass  # archiving must never break a run
 
     def get(self, trace_id: str) -> dict[str, Any] | None:
         with self._lock:
             result = self._results.get(trace_id)
-            return dict(result) if result is not None else None
+            if result is not None:
+                return dict(result)
+        if self._archive is not None:
+            try:
+                return self._archive.read_result(trace_id)  # after a restart or reload
+            except Exception:
+                return None
+        return None
 
     def latest_for_squad(self, squad_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -3029,6 +3106,9 @@ class SubAgentRunner:
                 else:
                     agent_instance.num_ctx = model_profiles.effective(model)["num_ctx"]
                 agent_instance.should_stop, agent_instance.deadline, agent_instance.on_round = should_stop, deadline, on_round
+                if trace_id:
+                    # Each request this turn sends is archived exactly (the Run Inspector's "Exact submitted").
+                    agent_instance.on_request = request_recorder(trace_id, agent_id, telemetry_bus.current_task())
                 # A squad member's reply is its result: a fake call such as report_success gets one correction.
                 agent_instance.correct_fake_calls = bool(squad_run)
                 agent_instance.required_tool_names = listed_tools
@@ -3244,7 +3324,7 @@ class BasePattern(ABC):
 
     @staticmethod
     def _run_scratchpad_context(
-        trace_id: str, author: str | None = None, title: str = "result"
+        trace_id: str, author: str | None = None, title: str = "result", reader: str | None = None
     ) -> str:
         run = squad_scratchpad.get(trace_id)
         if not run:
@@ -3261,7 +3341,28 @@ class BasePattern(ABC):
             f"Agent: {entry['author']}\n"
             f"Title: {entry['title']}\n"
             f"Result:\n{entry['content'][:3000]}"
+            f"{BasePattern._handoff_rest_line(trace_id, entry, reader, 3000)}"
         )
+
+    @staticmethod
+    def _handoff_rest_line(trace_id: str, entry: dict[str, Any], reader: str | None, cap: int) -> str:
+        """When a handoff was cut at ``cap`` and the reading member has read_artifact: the whole handoff is
+        stored as an artifact and one line says where the rest is. '' otherwise (the prompt is unchanged)."""
+        content = str(entry.get("content") or "")
+        if not reader or len(content) <= cap:
+            return ""
+        try:
+            meta, _ = subagent_runner.load_agent(reader)
+        except Exception:
+            return ""
+        if "read_artifact" not in [str(tool) for tool in meta.get("tools") or []]:
+            return ""
+        stored = store_artifact(content, run_id=trace_id, kind="task_result", agent=str(entry.get("author") or ""),
+                                title=f"{entry.get('author') or 'previous step'} {entry.get('title') or 'result'}")
+        if not stored:
+            return ""
+        return (f"\n[Cut at {cap:,} of {len(content):,} characters. To read the rest, call read_artifact with "
+                f"artifact_id \"{artifact_manager.short_id(stored['artifact_id'])}\" and offset \"{cap}\".]")
 
     def execute(self, request: OrchestrationRequest) -> OrchestrationResponse:
         if request.squad_id == CODE_SQUAD_ID:
@@ -3359,7 +3460,7 @@ class BasePattern(ABC):
             )
         if previous_member:
             prompt += self._run_scratchpad_context(
-                run.trace_id, author=previous_member, title="result"
+                run.trace_id, author=previous_member, title="result", reader=member_id
             )
         try:
             output = subagent_runner.run_agent_turn(
@@ -3669,6 +3770,11 @@ class _LeadState:
         # The new version of the work a rewrite step (novous_steps, KIND "rewrite") made, by task id,
         # until _delegate stores it as that task's output.
         self.work_texts: dict[str, str] = {}
+        # Artifact ids (orchestration_engine artifacts) of each task's result (what the Lead saw) and own
+        # output, and of the Manager's input copied into this run; prompts that cut a text point to them.
+        self.result_artifacts: dict[str, str] = {}
+        self.output_artifacts: dict[str, str] = {}
+        self.input_artifact: str | None = None
         self.notes: list[str] = []
         self.cycle = 0
         self.outcome = ""
@@ -3820,6 +3926,9 @@ class LeadPattern(BasePattern):
             # answer is a summary). The Manager hands it to the next squad.
             payload["last_work"] = {"task_id": work["id"], "agent": work["agent"],
                                     "text": _lead_cap(state.outputs.get(work["id"]), LEAD_CAPS["last_work"])}
+            # The deliverable's artifact (orchestration_engine), so a Manager handoff can trace back to it.
+            if state.output_artifacts.get(work["id"]):
+                payload["last_work_artifact_id"] = state.output_artifacts[work["id"]]
         chosen = skills_host.folders_for(run.trace_id)
         if chosen is not None:
             payload["output_folder"] = chosen.output
@@ -3999,9 +4108,9 @@ class LeadPattern(BasePattern):
             if len(task) > LEAD_CAPS["task"]:
                 raise LeadDecisionRejected(f'"task" is longer than {LEAD_CAPS["task"]} characters.')
             normalized = " ".join(task.lower().split())
-            repeat = next((done for done in state.tasks if done["agent"] == agent and done["status"] == "done"
+            repeat = next((done for done in reversed(state.tasks) if done["agent"] == agent and done["status"] == "done"
                            and " ".join(done["task"].lower().split()) == normalized), None)
-            if repeat:
+            if repeat and not LeadPattern.repeat_is_new_job(state, agent, repeat):
                 raise LeadDecisionRejected(
                     f"{repeat['id']} already gave {agent} this exact task and it succeeded; give a different task or move on."
                 )
@@ -4161,6 +4270,11 @@ class LeadPattern(BasePattern):
                                   "options": {"num_ctx": state.lead_num_ctx}}
         if schema is not None:
             kwargs["format"] = schema
+        # The exact request, archived before the call: one chain per decision (its retries extend it) and one
+        # for the consolidation.
+        request_id = record_model_request(state.run.trace_id, state.lead, "",
+                                          f"{state.lead}:C{state.cycle}:{'decide' if schema is not None else 'answer'}",
+                                          dict(kwargs), round_index)
         if timeout is not None:
             kwargs["timeout"] = timeout
         with telemetry_bus.agent_context(state.run.trace_id, state.lead):
@@ -4173,17 +4287,20 @@ class LeadPattern(BasePattern):
         ))
         cls._context_usage(state, state.lead, "", round_index,
                            int(prompt) if prompt else context_window.estimate_request(messages, ""),
-                           state.lead_num_ctx)
+                           state.lead_num_ctx, request_id)
         return text, prompt
 
     @staticmethod
     def _context_usage(state: _LeadState, agent: str, task_id: str, round_index: int,
-                       tokens: int, num_ctx: int) -> None:
-        """CONTEXT_USAGE: how full one model call's window was (counts only; the live gauge)."""
+                       tokens: int, num_ctx: int, request_id: str | None = None) -> None:
+        """CONTEXT_USAGE: how full one model call's window was (counts only; the live gauge), and the id of
+        the call's exact request in the run archive when it was recorded."""
         data: dict[str, Any] = {"agent_id": agent, "round": round_index, "estimated_tokens": tokens,
                                 "num_ctx": num_ctx, "percent": round(tokens / num_ctx * 100, 1) if num_ctx else 0.0}
         if task_id:
             data["task_id"] = task_id
+        if request_id:
+            data["request_id"] = request_id
         telemetry_bus.log_event(state.run.trace_id, "CONTEXT_USAGE", agent, "orchestrator", data)
 
     # --- Context entries (what each model call was given) ------------------------------
@@ -4238,7 +4355,11 @@ class LeadPattern(BasePattern):
                                            f"{task['task']}\n\nExpected output:\n{task['expected_output'] or 'Not specified.'}"
                                            f"{child}")
         self._task_event(state, task)
-        output, error = self._run_task(state, task, previous)
+        # Where the run's records stood before the task, so its handoff lists only what this task did.
+        marks = {"evidence": len(tool_results(run.trace_id)), "events": telemetry_bus.last_sequence(run.trace_id),
+                 "artifacts": self._artifact_mark(run.trace_id), "entry": int(task_entry.get("seq") or 0)}
+        with telemetry_bus.task_context(task["id"]):
+            output, error = self._run_task(state, task, previous)
         notes = self._task_notes(run.trace_id, agent, int(task_entry.get("seq") or 0), output or "")
         task["ended_at"] = _now()
         if error is None:
@@ -4270,9 +4391,68 @@ class LeadPattern(BasePattern):
         state.results[task["id"]] = text
         entry = squad_scratchpad.post(run.trace_id, agent, "result", f"{task['id']} result ({task['status']})", text)
         task["result_entry_id"] = entry["id"]
+        self._record_handoff(state, task, previous, error, marks)
         run.add_step(agent, "SUBAGENT_EXECUTION", "SUCCESS" if error is None else "ERROR",
                      f"{task['id']}: {agent}", error_reason=task["error"] or None)
         self._task_event(state, task)
+
+    # --- Records: task artifacts and the code-built handoff (orchestration_engine) ---------
+
+    @staticmethod
+    def _artifact_mark(run_id: str) -> int:
+        try:
+            return artifact_manager.last_seq(run_id)
+        except Exception:
+            return 0
+
+    def _record_handoff(self, state: _LeadState, task: dict[str, Any], previous: dict[str, Any] | None,
+                        error: Exception | None, marks: dict[str, int]) -> None:
+        """After a task: store its result and own output as artifacts, then post the handoff record Novous builds
+        from what really happened (execution capability) as a ``handoff`` entry. Never breaks the run."""
+        run, task_id = state.run, task["id"]
+        try:
+            common = {"run_id": run.trace_id, "agent": task["agent"], "task_id": task_id}
+            result = store_artifact(state.results.get(task_id), kind="task_result",
+                                    title=f"{task_id} result ({task['agent']})", **common)
+            if result:
+                state.result_artifacts[task_id] = result["artifact_id"]
+            own = state.outputs.get(task_id)
+            output = None
+            if own is not None and own != state.results.get(task_id):
+                output = store_artifact(own, kind="task_output", title=f"{task_id} output ({task['agent']})", **common)
+            elif own is not None:
+                output = result
+            if output:
+                state.output_artifacts[task_id] = output["artifact_id"]
+            evidence = tool_results(run.trace_id)[marks["evidence"]:]
+            failures = [{"tool": (event.get("data") or {}).get("tool_name", ""),
+                         "error_kind": (event.get("data") or {}).get("error_kind", "")}
+                        for event in telemetry_bus.get_trace_history(run.trace_id)
+                        if event.get("sequence", 0) > marks["events"] and event.get("event_type") == "TOOL_CALL_END"
+                        and (event.get("data") or {}).get("status") == "error"]
+            checks = [entry for entry in (squad_scratchpad.get(run.trace_id, kind="check",
+                                                               after_version=marks["entry"]) or {}).get("entries", [])
+                      if str(entry.get("title") or "").startswith(f"{task_id} ")]
+            given = None
+            if previous:
+                shown = state.results.get(previous["id"]) or ""
+                given = {"from_task": previous["id"], "artifact_id": state.result_artifacts.get(previous["id"], ""),
+                         "chars_shown": min(len(shown), LEAD_CAPS["latest"]), "chars_total": len(shown)}
+            record = execution_engine.build_handoff(
+                task, run_id=run.trace_id, blocked=isinstance(error, MemberBlocked), input_ref=given,
+                tool_calls=[{"tool": item.tool, "args": item.args} for item in evidence
+                            if getattr(item, "agent", "") in ("", task["agent"])],
+                tool_failures=failures,
+                artifacts=[item for item in artifact_manager.query(run.trace_id, after_seq=marks["artifacts"])
+                           if item.get("task_id") == task_id and item.get("kind") not in ("task_result", "task_output")],
+                checks=list(reversed(checks)), skill_results=task.get("skill_results") or (),
+                verified=task.get("verified") or (), child_trace_id=task.get("child_trace_id") or "",
+                output_artifact_id=state.output_artifacts.get(task_id, ""),
+                result_artifact_id=state.result_artifacts.get(task_id, ""), result_entry_id=task["result_entry_id"])
+            squad_scratchpad.post(run.trace_id, "orchestrator", "handoff", execution_engine.handoff_title(task),
+                                  json.dumps(record, ensure_ascii=False, indent=1))
+        except Exception as exc:
+            _print_trace(f"[SQUAD RUN] {task_id} handoff record not written: {exc}")
 
     @staticmethod
     def _prepare_task(state: _LeadState, task: dict[str, Any]) -> None:
@@ -4310,7 +4490,7 @@ class LeadPattern(BasePattern):
 
         def report(info: dict[str, Any]) -> None:
             self._context_usage(state, agent, task["id"], int(info["round"]),
-                                int(info["estimated_tokens"]), int(info["num_ctx"]))
+                                int(info["estimated_tokens"]), int(info["num_ctx"]), info.get("request_id"))
 
         evidence_before = len(tool_results(trace_id))
         if trace_id in ACTIVE_MICRO:
@@ -4541,6 +4721,25 @@ class LeadPattern(BasePattern):
                      if task["status"] == "done" and task["agent"] not in WORK_CHECK_STEPS), None)
 
     @staticmethod
+    def new_work_since(state: _LeadState, task: dict[str, Any]) -> bool:
+        """Whether an agent's work finished after ``task``. A Novous step acts on the latest work, so the
+        same task words then mean a new job (Build references again on the writer's fixed draft)."""
+        work = LeadPattern.last_work(state)
+        return work is not None and state.tasks.index(work) > state.tasks.index(task)
+
+    @staticmethod
+    def repeat_is_new_job(state: _LeadState, agent: str, repeat: dict[str, Any]) -> bool:
+        """The same task words are a new job in two cases: a Novous step acts on work that finished after
+        its earlier task (Build references on the fixed draft), and an agent is sent back after a Novous
+        step ran on its later work ("Fix the citations the step listed", now with that step's new list)."""
+        if novous_steps.get(agent):
+            return LeadPattern.new_work_since(state, repeat)
+        finished = state.finished()
+        last = finished[-1] if finished else None
+        return (last is not None and bool(novous_steps.get(last["agent"]))
+                and state.tasks.index(last) > state.tasks.index(repeat))
+
+    @staticmethod
     def step_input(state: _LeadState, task: dict[str, Any]) -> novous_steps.StepInput:
         """What a standalone Novous step is given: the Lead's task, the user's request, the last
         agent result (or the last version a rewrite step made) and every tool result of the run."""
@@ -4608,6 +4807,11 @@ class LeadPattern(BasePattern):
                 raise RuntimeError("the file read back does not match what was written")
         except Exception as exc:
             return None, RuntimeError(f"The file could not be saved: {exc}")
+        # The saved report as an artifact, derived from the work it saves (its lineage leads back to the writer).
+        store_artifact(text, run_id=state.run.trace_id, kind="report", title=Path(str(result["path"])).name,
+                       agent=SAVE_FILE_STEP, task_id=(task or {}).get("id", ""),
+                       parent_id=state.output_artifacts.get(previous["id"]) or state.result_artifacts.get(previous["id"], ""),
+                       tags=[f"file:{result['path']}"])
         return (f"Saved {len(text)} characters from {previous['id']} ({previous['agent']}) to {result['path']} "
                 "in the file manager folder."), None
 
@@ -4637,13 +4841,17 @@ class LeadPattern(BasePattern):
             ("Expected output:", task["expected_output"] or "Not specified; return what the task asks for."),
         ]
         if previous:
+            shown = state.results.get(previous["id"])
             sections.append((f"Input from the previous step ({previous['id']}, {previous['agent']}):",
-                             _lead_cap(state.results.get(previous["id"]), LEAD_CAPS["latest"])))
+                             _lead_cap(shown, LEAD_CAPS["latest"])
+                             + LeadPattern.rest_line(state, task, shown, state.result_artifacts.get(previous["id"]))))
         elif LeadPattern.from_manager(state).get("input"):
             # Until a step of this squad succeeds, its input is the previous squad's result the Manager sent.
             brief = LeadPattern.from_manager(state)
+            full, copy_id = LeadPattern.manager_input_copy(state, task)
             sections.append((f"Input from the previous squad ({brief.get('input_from') or 'an earlier squad'}), "
-                             "sent by the Manager:", _lead_cap(brief["input"], LEAD_CAPS["latest"])))
+                             "sent by the Manager:", _lead_cap(brief["input"], LEAD_CAPS["latest"])
+                             + LeadPattern.rest_line(state, task, full, copy_id)))
         before = state.tasks[-2] if len(state.tasks) >= 2 and state.tasks[-1] is task else None
         if before is not None and before["status"] == "failed" and before.get("micro_problems") \
                 and before["agent"] == task["agent"]:
@@ -4652,8 +4860,10 @@ class LeadPattern(BasePattern):
         sent_back = novous_steps.get(before["agent"]) if before is not None and before["status"] == "failed" else None
         if sent_back is not None:
             title = getattr(sent_back, "PROBLEMS_TITLE", f"Problems the {sent_back.NAME} step found in your last result")
+            problems = state.results.get(before["id"])
             sections.append((f"{title} ({before['id']}); fix exactly these, using only sources the earlier steps found:",
-                             _lead_cap(state.results.get(before["id"]), LEAD_CAPS["latest"])))
+                             _lead_cap(problems, LEAD_CAPS["latest"])
+                             + LeadPattern.rest_line(state, task, problems, state.result_artifacts.get(before["id"]))))
         # A step this member's result goes to next can brief it, e.g. Build references lists the
         # sources the writer may cite, each with the in-text citation to use.
         for step_id, step in novous_steps.STEPS.items():
@@ -4673,6 +4883,36 @@ class LeadPattern(BasePattern):
         sections.append(("Instructions:", "Work only on this task. Reply with your result itself, the full content, "
                                           "not a function call; Novous saves it for the Lead."))
         return sections
+
+    @staticmethod
+    def rest_line(state: _LeadState, task: dict[str, Any], text: Any, artifact_id: str | None,
+                  cap: int = LEAD_CAPS["latest"]) -> str:
+        """When ``text`` was cut at ``cap`` and the member has read_artifact: one line saying where the rest is
+        (the artifact holding the whole text). '' otherwise, so other members' prompts stay as they were."""
+        value = str(text or "")
+        if len(value) <= cap or not artifact_id or "read_artifact" not in state.tools.get(task["agent"], []):
+            return ""
+        shown_id = (artifact_manager.short_id(artifact_id) if artifact_id.startswith(f"{state.run.trace_id}.")
+                    else artifact_id)
+        return (f"\n[Cut at {cap:,} of {len(value):,} characters. To read the rest, call read_artifact with "
+                f"artifact_id \"{shown_id}\" and offset \"{cap}\".]")
+
+    @staticmethod
+    def manager_input_copy(state: _LeadState, task: dict[str, Any]) -> tuple[str, str | None]:
+        """The previous squad's whole result the Manager handed this run, and its copy in this run's artifacts
+        (made once, so members get a short id): ('', None) when there is none or this member cannot read it."""
+        source = str(LeadPattern.from_manager(state).get("input_artifact_id") or "")
+        if not source or "read_artifact" not in state.tools.get(task["agent"], []):
+            return "", None
+        try:
+            full = artifact_manager.text(source) or ""
+        except Exception:
+            return "", None
+        if state.input_artifact is None and full:
+            copy = store_artifact(full, run_id=state.run.trace_id, kind="input_copy", parent_id=source,
+                                  title=f"Input from the Manager ({LeadPattern.from_manager(state).get('input_from') or 'previous squad'})")
+            state.input_artifact = copy["artifact_id"] if copy else ""
+        return full, state.input_artifact or None
 
     @staticmethod
     def skill_folders_section(state: _LeadState, task: dict[str, Any]) -> str:
@@ -5580,8 +5820,8 @@ class OrchestrationRunService:
             return None
 
 
-telemetry_bus = TelemetryBus()
-run_results = OrchestrationRunResults()
+telemetry_bus = TelemetryBus(archive=telemetry_suite)
+run_results = OrchestrationRunResults(archive=telemetry_suite)
 codebuilder_run_state = CodeBuilderRunState()
 squad_registry = SquadRegistry()
 code_handoffs = CodeHandoffNormalizer()

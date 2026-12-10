@@ -41,6 +41,7 @@ from orchestration.logic_orchestration import (
     run_service,
     squad_registry,
     squad_scratchpad,
+    store_artifact,
     subagent_runner,
     telemetry_bus,
 )
@@ -319,6 +320,8 @@ class _ManagerState(_LeadState):
         self.results = {}
         self.outputs = {}
         self.work_texts = {}
+        # Artifact ids (orchestration_engine artifacts), as in _LeadState.
+        self.result_artifacts, self.output_artifacts, self.input_artifact = {}, {}, None
         self.notes = []
         self.cycle = 0
         self.outcome = ""
@@ -345,6 +348,9 @@ class _ManagerState(_LeadState):
         # answer) and the folder the squad saved its files in, if it chose one.
         self.deliverables: dict[str, str] = {}
         self.output_folders: dict[str, str] = {}
+        # The deliverable's artifact in the squad's own run, and the handoff artifact made from it here.
+        self.deliverable_artifacts: dict[str, str] = {}
+        self.handoff_artifacts: dict[str, str] = {}
 
     def max_calls(self, agent: str) -> int:
         return int(self.nodes.get(agent, {}).get("max_calls") or MANAGER_NODE_DEFAULTS["max_calls"])
@@ -462,6 +468,12 @@ class ManagerPattern(LeadPattern):
         if not text:
             return None
         parent = state.run.trace_id
+        # The same deliverable as an artifact of this Manager run, derived from the squad run's own work.
+        handed = store_artifact(text, run_id=parent, kind="manager_handoff", agent=MANAGER_ID, task_id=previous["id"],
+                                title=f"{previous['id']} {previous['agent']} deliverable",
+                                parent_id=getattr(state, "deliverable_artifacts", {}).get(previous["id"], ""))
+        if handed and hasattr(state, "handoff_artifacts"):
+            state.handoff_artifacts[previous["id"]] = handed["artifact_id"]
         folder = HANDOFF_ROOT / parent / f"{previous['id']}-{previous['agent']}"
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -492,6 +504,9 @@ class ManagerPattern(LeadPattern):
             if handoff:
                 brief["handoff_folder"], brief["handoff_chars"] = handoff
                 parameters["suggested_assets_folder"] = handoff[0]
+            if state.handoff_artifacts.get(previous["id"]):
+                # The whole deliverable, for squad members that can read artifacts (brief["input"] is cut).
+                brief["input_artifact_id"] = state.handoff_artifacts[previous["id"]]
             if state.output_folders.get(previous["id"]):
                 brief["previous_output_folder"] = state.output_folders[previous["id"]]
         request = OrchestrationRequest(squad_id=squad_id, user_query=task["task"], trace_id=child,
@@ -524,6 +539,8 @@ class ManagerPattern(LeadPattern):
             payload = response.result_payload if isinstance(response.result_payload, dict) else {}
             work = payload.get("last_work") if isinstance(payload.get("last_work"), dict) else {}
             state.deliverables[task["id"]] = str(work.get("text") or "").strip() or answer
+            if payload.get("last_work_artifact_id"):
+                state.deliverable_artifacts[task["id"]] = str(payload["last_work_artifact_id"])
             if str(payload.get("output_folder") or "").strip():
                 state.output_folders[task["id"]] = str(payload["output_folder"]).strip()
             return answer, None

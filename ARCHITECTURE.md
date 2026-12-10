@@ -4,8 +4,11 @@ Novous5 is NovousV3 cut down to the squad pipeline and the sections that support
 Orchestrator Manager (one Manager agent organizing the squads) and Squad Developer (builds Leads and squads); Tools,
 Inventory, Runs, File Manager, Knowledge and MCP Servers open from their Support menu. Its backend is
 reorganized so that every component follows one pattern, and components talk to each other only through
-their interfaces. `test_architecture.py` (in `Novous5-misc/tests`) checks these rules on every test run. The server has 162 HTTP
-routes (NovousV3 had 225); see "What Novous5 removed" below.
+their interfaces. `test_architecture.py` (in `Novous5-misc/tests`) checks these rules on every test run. The server has 173 HTTP
+routes counted as `len(app.routes)` (Novous5 had 162, NovousV3 225); see "What Novous5 removed" below.
+
+Novous5-v1 adds the **Orchestration Engine** (`orchestration_engine/`): six capabilities with a pattern of their
+own, checked by `test_engine_architecture.py`. See "Orchestration Engine" below.
 
 ## The rules
 
@@ -14,7 +17,7 @@ routes (NovousV3 had 225); see "What Novous5 removed" below.
 
    | File | Holds |
    | --- | --- |
-   | `interface_<component>.py` | The doorway: the component's HTTP routes (if it has any) and its **public API**, listed in `__all__` and in the module docstring. Never a bare `interface.py`. |
+   | `interface_<component>.py` | The doorway: the component's HTTP routes (if it has any) and its **public API**, listed in `__all__` and in the module docstring. Never a bare `interface.py` (only `orchestration_engine/` has one, at its root). |
    | `schemas_<component>.py` | The data definitions: Pydantic request/response models, dataclasses, TypedDicts, enums, protocols, constants that describe data. |
    | `logic_<component>.py` | The classes that do the work, and their module singletons. |
    | `logic_<topic>.py` | Optional, at most two: a separate part with its own rules (e.g. `squads/logic_prompt_starter.py`, the builder's Prompt Starter). |
@@ -56,7 +59,13 @@ orchestration -> core_engine, novous_steps, micro_agents, squad_skills, modelPro
                  scratchpadMemory; lazy -> squads, codebuilder, tools, file_manager
 squads       -> core_engine, library, novous_steps, squad_skills, orchestration; lazy -> modelProfiles
 skill_verifier -> squad_skills, orchestration
-server.py    -> every interface
+server.py    -> every interface, and orchestration_engine.interface (its routers and the Run Inspector files)
+
+orchestration_engine/<capability>  imports no Novous component and no other capability
+orchestration_engine/interface.py  -> the capability interfaces only
+tools         -> (adds) orchestration_engine artifacts   (web_tools stores what it finds; the read_artifact tool)
+orchestration -> (adds) orchestration_engine artifacts, execution, telemetry
+core_engine      imports no capability: Agent.on_request is a plain callback orchestration sets
 ```
 
 Two lookups happen at call time on purpose:
@@ -90,6 +99,54 @@ Two lookups happen at call time on purpose:
 | `scratchpadMemory` | interface, schemas, logic, README | the four scratchpads, `available_scratchpad_pairs`, `match_scratchpad_entries` |
 | `path_change` | interface, schemas, logic, README (+ `paths.json`, the folder locations) | `app_paths` (no routes) |
 
+## Orchestration Engine
+
+`orchestration_engine/` (Novous5-v1) is where orchestration is being rebuilt, one capability at a time. Each
+capability owns one job and can be read, tested and replaced on its own. Phase 1 built three of them; the other
+three are empty skeletons that mark where later phases go.
+
+```
+orchestration_engine/
+  __init__.py        a docstring only
+  interface.py       re-exports the capability interfaces; routers; inspector_static_dir
+  artifacts/         ArtifactManager    Phase 1: content-addressed storage, ids, paged reads, lineage
+  execution/         ExecutionEngine    Phase 1: the code-built handoff record
+  telemetry/         TelemetrySuite     Phase 1: run archive, exact model requests, the Run Inspector page
+  context/           ContextManager     skeleton (Phase 2)
+  scratchpad/        ScratchpadManager  skeleton (Phase 3)
+  router/            DataRouter         skeleton (Phase 4)
+```
+
+**The capability pattern** (checked by `test_engine_architecture.py`):
+
+1. A capability is a folder with exactly four files: `__init__.py` (a docstring only), `interface_<cap>.py` (the
+   doorway: routes and the public API in `__all__`), `<cap>.py` (one primary class) and `README.md` (purpose,
+   public methods, contracts, integration). Data and static folders (`data/`, `telemetry/run_inspector/`) hold no
+   Python.
+2. A capability imports no other capability and no Novous component. Where two capabilities meet, the caller
+   joins them: orchestration passes artifact ids to the execution capability, and the Run Inspector page joins the
+   telemetry, artifacts and scratchpad routes in the browser.
+3. Code outside the engine imports only `orchestration_engine.interface` or
+   `orchestration_engine.<cap>.interface_<cap>`.
+4. The bare `interface.py` and `README.md` are allowed here only.
+5. Data folders (`orchestration_engine/*/data/`) are gitignored. A storage failure never breaks a run: every call
+   from orchestration and tools is wrapped.
+
+**What each capability takes over, and when:**
+
+| Capability | Existing source | Phase 1 | Later |
+| --- | --- | --- | --- |
+| Artifacts | New. Reports (`_save_file`), Manager handoff `.md` files, raw content in `tools/web_tools.py` | Store, metadata, paged content, lineage. Pages, PDFs, lookups, task results and outputs, reports, Manager handoffs and Manager input copies are registered; the existing files are still written. | — |
+| Execution | `orchestration/logic_orchestration.py` (`LeadPattern`, `SequentialPattern`, run service, subagent runner), `logic_manager.py` | The handoff record. Lead and sequential execution stay in `orchestration/`. | Move the patterns in behind re-exports once the shared tests can follow; DAG, conditional routing, parallel branches (Phase 5). |
+| Telemetry | `TelemetryBus`, `run_results`, the SSE stream (orchestration); the scratchpad context view and Runs view (frontend) | Run archive (events, results, exact requests), its API, the Run Inspector page. The bus stays in orchestration and forwards every event. | Move the bus and SSE in. |
+| Context | `core_engine/logic_context_window.py`; Lead `_post_context` / `_context_usage` | Skeleton | Phase 2: bring in the accounting; segment budgets only when a run needs them |
+| Scratchpad | `scratchpadMemory/` (four stores; agent tools in `tools/logic_tools.py`) | Skeleton; the squad scratchpad gains the `handoff` kind | Phase 3: move in, keep the data format, make the handoff record the shared contract |
+| Router | `novous_steps` (`StepInput`/`StepOutput`, `ToolSpec`, `check_tool_call`), Lead `validate_decision` / `allowed_next`, `squads` `validate_pipeline` | Skeleton | Phase 4: interface and schema contracts |
+
+**Why the Lead code has not moved yet:** the shared tests (`E:/Novous5-misc/tests`) serve E:/Novous5 and
+Novous5-v1 and reach into `orchestration.logic_orchestration` in 18 files. Moving it needs compatibility
+re-exports and tests that pass on both apps.
+
 ## What Novous5 removed
 
 | Removed | What stays |
@@ -100,7 +157,7 @@ Two lookups happen at call time on purpose:
 | Editor tab and page (`/editor`), file write/create/delete routes, the editor WebSocket and session bus | `GET /api/file/read` and a read-only file viewer that opens from Files, Runs and Inventory. `editor_files` serves agents' file tools. |
 | Terminal tab (`/terminal`), Agents tab, Models tab (profile saving: `PUT`/`DELETE /api/model-profiles/...`) | `GET /api/model-profiles`; saved profiles in `modelProfiles/data/model_profiles.json` are edited by hand. |
 | Test suites (`/api/testing/suites/*`, saved suites), the map page route (`/api/tools/map-page`), `POST`/`DELETE /api/orchestration/subagents` | The Tool Workbench and sandbox routes. |
-| Agent tools `send_code_to_editor`, `run_code_in_editor`, `ask_user_questions` | 37 built-in tools (`ask_user_window` is the pop-up questionnaire). |
+| Agent tools `send_code_to_editor`, `run_code_in_editor`, `ask_user_questions` | 37 built-in tools (`ask_user_window` is the pop-up questionnaire); Novous5-v1 adds `read_artifact`, 38 in all. |
 
 ## What moved (NovousV3 -> Novous5)
 

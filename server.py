@@ -28,6 +28,8 @@ from squads.interface_squads import skills_router as squad_skills_router
 from code_sandbox.interface_code_sandbox import router as code_sandbox_router
 from skill_verifier.interface_skill_verifier import router as skill_verifier_router
 from tools.interface_tools import router as tools_router
+# The Orchestration Engine's capabilities (artifacts, telemetry, ...) through its root interface.
+from orchestration_engine import interface as orchestration_engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -82,6 +84,8 @@ app.include_router(squads_router)
 app.include_router(prompt_starter_router)
 app.include_router(library_router)
 app.include_router(subagent_library_router)
+for engine_router in orchestration_engine.routers:
+    app.include_router(engine_router)
 
 class RevalidateFrontendAssets:
     """Make browsers re-check pages, scripts and styles on every load, so UI updates show
@@ -110,6 +114,10 @@ app.add_middleware(RevalidateFrontendAssets)
 
 # Serve Static Assets (CSS, JS)
 app.mount("/static", StaticFiles(directory=Path("frontend") / "static"), name="static")
+# The Run Inspector's own HTML, CSS and JavaScript (orchestration_engine/telemetry/run_inspector/); the page
+# itself is GET /run-inspector, a telemetry route.
+app.mount("/run-inspector/static", StaticFiles(directory=orchestration_engine.inspector_static_dir),
+          name="run-inspector-static")
 
 # Mount Page Routes: the two main pages, each with its own HTML, CSS and JavaScript. The support sections
 # (Tools, Inventory, Runs, File Manager, Knowledge, MCP Servers) open inside either page from its Support menu.

@@ -1,6 +1,7 @@
-"""Web research tools: find URLs on factual sites, scrape pages to clean text, and look up
-facts through free public APIs (Wikipedia, Wikidata, OpenAlex, arXiv, PubMed, World Bank,
-Open Library, GDELT).
+"""Web research tools: find URLs on factual sites, scrape pages and PDFs to clean text, and
+look up facts through free public APIs (Wikipedia, Wikidata, OpenAlex, arXiv, PubMed,
+PubMed Central, World Bank data and reports, NASA NTRS, SEC EDGAR, Open Library, AP and
+Reuters news, GDELT).
 
 Every tool returns a JSON string and never raises for network trouble: failures are
 reported in the result so the model can carry on. Each tool caps its own run time and
@@ -8,20 +9,41 @@ output size, because Novous runs tools in the server process with no limit of it
 """
 from __future__ import annotations
 
+import datetime as dt
 import ipaddress
 import json
+import os
 import re
 import socket
 import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from html import unescape as _unescape
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
 
 from core_engine.interface_core_engine import tool
+from orchestration_engine.artifacts.interface_artifacts import artifact_manager
+
+
+def _store_found(content: str, *, kind: str, title: str, source_url: str = "", mime_type: str = "text/plain") -> None:
+    """Keep what a tool found, whole, as an artifact of the squad run it serves (orchestration_engine
+    artifacts), filed under the calling agent and its task. Outside a squad run nothing is stored, and a
+    storage failure never changes what the tool returns."""
+    try:
+        from orchestration.interface_orchestration import telemetry_bus  # lazy: orchestration is above tools
+
+        context = telemetry_bus.current_context()
+        if not context or not context[0]:
+            return
+        artifact_manager.store(content, run_id=context[0], agent=context[1], task_id=telemetry_bus.current_task(),
+                               kind=kind, title=title, source_url=source_url, mime_type=mime_type)
+    except Exception:
+        pass
+
 
 USER_AGENT = "NovousResearchBot/1.0 (+local research assistant)"
 HTTP_TIMEOUT = 10.0
@@ -98,6 +120,20 @@ def _host(url: str) -> str:
     return urlparse(url).netloc.lower().split("@")[-1].split(":")[0].removeprefix("www.")
 
 
+def _on_site(host: str, domains) -> bool:
+    return any(host == d or host.endswith(f".{d}") for d in domains)
+
+
+# The SEC asks automated clients to name a contact in the User-Agent ("Name email"). Novous sends
+# its generic name unless the user sets this environment variable; it never sends their details itself.
+SEC_USER_AGENT_ENV = "NOVOUS_SEC_USER_AGENT"
+
+
+def _sec_headers(url: str) -> dict[str, str] | None:
+    agent = os.environ.get(SEC_USER_AGENT_ENV, "").strip()
+    return {"User-Agent": agent} if agent and _on_site(_host(url), ("sec.gov",)) else None
+
+
 def _resolve(host: str) -> list[str]:
     """IP addresses a host name resolves to (tests replace this)."""
     return [info[4][0] for info in socket.getaddrinfo(host, None)]
@@ -135,23 +171,28 @@ def _extract_urls(text) -> list[str]:
     return found
 
 
-_robots_cache: dict[str, RobotFileParser | None] = {}
+_robots_cache: dict[str, RobotFileParser | str | None] = {}
 _robots_lock = threading.Lock()
+_ROBOTS_DENIED = "denied"  # robots.txt answered 401 or 403
 
 
-def _robots_allowed(url: str, client: httpx.Client) -> bool:
+def _robots_allowed(url: str, client: httpx.Client, redirected: bool = False) -> bool:
     """Respect robots.txt. A missing file allows everything; 401/403 forbids everything;
-    an unreachable file is treated as allowed."""
+    an unreachable file is treated as allowed.
+
+    ``redirected``: a page whose own site allowed reading sent us here. A 401/403 robots.txt then
+    allows it: storage hosts answer 403 for any missing file, and NASA NTRS sends its PDFs from a
+    signed Amazon S3 link whose bucket does exactly that."""
     parts = urlparse(url)
     origin = f"{parts.scheme}://{parts.netloc}"
     with _robots_lock:
         cached = _robots_cache.get(origin, ...)
     if cached is ...:
-        parser: RobotFileParser | None = RobotFileParser()
+        parser: RobotFileParser | str | None = RobotFileParser()
         try:
             response = client.get(origin + "/robots.txt", timeout=5.0)
             if response.status_code in (401, 403):
-                parser.disallow_all = True
+                parser = _ROBOTS_DENIED
             elif response.status_code >= 400:
                 parser = None
             else:
@@ -161,6 +202,8 @@ def _robots_allowed(url: str, client: httpx.Client) -> bool:
         with _robots_lock:
             _robots_cache[origin] = parser
         cached = parser
+    if cached == _ROBOTS_DENIED:
+        return redirected
     return True if cached is None else cached.can_fetch(USER_AGENT, url)
 
 
@@ -228,7 +271,7 @@ def _collect(items, url_key: str, allowed: list[str] | None, seen: set[str],
         if not url or url in seen:
             continue
         host = _host(url)
-        if allowed is not None and not any(host == d or host.endswith(f".{d}") for d in allowed):
+        if allowed is not None and not _on_site(host, allowed):
             continue
         seen.add(url)
         results.append({"title": str(item.get("title") or "").strip(), "url": url, "source": host or "web"})
@@ -329,22 +372,32 @@ def internet_Search_URL_finder(search_term: str, search: str = "factual", max_re
 MAX_SCRAPE_URLS = 5
 SCRAPE_BUDGET_S = 40.0
 MAX_PAGE_BYTES = 2_000_000
+# Reports (NASA NTRS, World Bank) are long PDFs; the same cap read_file uses for documents.
+MAX_PDF_BYTES = 25_000_000
+# A PDF is read page by page until there is this much text (several times the 5,000-character
+# page maximum), and never past PDF_MAX_PAGES pages.
+PDF_TEXT_TARGET = 15_000
+PDF_MAX_PAGES = 15
+# The whole PDF kept as an artifact of the run reads further: what the model gets is unchanged.
+PDF_STORE_MAX_PAGES = 300
+PDF_STORE_MAX_CHARS = 1_000_000
 SCRAPE_OUTPUT_CAP = 12_000
 _MAX_REDIRECTS = 5
 
 
-def _fetch_html(url: str, client: httpx.Client) -> tuple[str, str]:
-    """Fetch one page, checking every redirect hop; returns (final_url, html)."""
+def _fetch_page(url: str, client: httpx.Client) -> tuple[str, str, str | bytes]:
+    """Fetch one page or PDF, checking every redirect hop; returns (final_url, kind, body):
+    kind "html" with the decoded text, or "pdf" with the file's bytes."""
     current = url
-    for _ in range(_MAX_REDIRECTS + 1):
+    for hop in range(_MAX_REDIRECTS + 1):
         parts = urlparse(current)
         if parts.scheme not in ("http", "https"):
             raise ValueError("only http and https links can be read")
         if not _is_public_host(parts.hostname or ""):
             raise ValueError("address is not a public internet host")
-        if not _robots_allowed(current, client):
+        if not _robots_allowed(current, client, redirected=hop > 0):
             raise ValueError("the site's robots.txt does not allow reading this page")
-        with client.stream("GET", current) as response:
+        with client.stream("GET", current, headers=_sec_headers(current)) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:
@@ -354,23 +407,89 @@ def _fetch_html(url: str, client: httpx.Client) -> tuple[str, str]:
             if response.status_code >= 400:
                 raise ValueError(f"HTTP {response.status_code}")
             ctype = response.headers.get("content-type", "").lower()
-            if ctype and not any(t in ctype for t in ("text/html", "application/xhtml", "text/plain")):
-                raise ValueError(f"not a web page ({ctype.split(';')[0]})")
+            is_pdf = "application/pdf" in ctype or (
+                "octet-stream" in ctype and urlparse(current).path.lower().endswith(".pdf"))
+            if ctype and not is_pdf and not any(t in ctype for t in ("text/html", "application/xhtml", "text/plain")):
+                raise ValueError(f"not a web page or PDF ({ctype.split(';')[0]})")
+            limit = MAX_PDF_BYTES if is_pdf else MAX_PAGE_BYTES
             body = bytearray()
             for chunk in response.iter_bytes():
                 body.extend(chunk)
-                if len(body) > MAX_PAGE_BYTES:
+                if len(body) > limit:
+                    if is_pdf:  # a cut PDF cannot be opened
+                        raise ValueError(f"the PDF is larger than {MAX_PDF_BYTES // 1_000_000} MB")
                     break
+            if is_pdf or bytes(body[:5]) == b"%PDF-":
+                return current, "pdf", bytes(body)
             encoding = response.encoding or "utf-8"
-            return current, bytes(body[:MAX_PAGE_BYTES]).decode(encoding, errors="replace")
+            return current, "html", bytes(body[:MAX_PAGE_BYTES]).decode(encoding, errors="replace")
     raise ValueError("too many redirects")
+
+
+def _pdf_text(data: bytes) -> tuple[str, str]:
+    """(title, text) of a PDF's first pages, with PyMuPDF. Text PDFs only: no OCR."""
+    title, text, _ = _pdf_read(data)
+    return title, text
+
+
+def _pdf_read(data: bytes, keep_all: bool = False) -> tuple[str, str, str]:
+    """(title, text, full_text) of a PDF. ``text`` is the first pages (up to PDF_MAX_PAGES, stopping once there
+    are PDF_TEXT_TARGET characters): what the model is given. With ``keep_all``, ``full_text`` reads on, up to
+    PDF_STORE_MAX_PAGES pages and PDF_STORE_MAX_CHARS characters, for the run's artifact; otherwise ''."""
+    try:
+        import fitz  # PyMuPDF, imported lazily like trafilatura
+    except ImportError:
+        raise ValueError("reading PDFs needs the pymupdf package")
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception:
+        raise ValueError("could not read the PDF")
+    try:
+        if doc.needs_pass:
+            raise ValueError("the PDF is password-protected")
+        parts: list[str] = []
+        every: list[str] = []
+        size = every_size = 0
+        shown_done = False
+        last_page = min(doc.page_count, PDF_STORE_MAX_PAGES if keep_all else PDF_MAX_PAGES)
+        for index in range(last_page):
+            page_text = doc[index].get_text() or ""
+            if not shown_done:
+                parts.append(page_text)
+                size += len(page_text)
+                shown_done = size >= PDF_TEXT_TARGET or index + 1 >= PDF_MAX_PAGES
+            if keep_all:
+                every.append(page_text)
+                every_size += len(page_text)
+                if every_size >= PDF_STORE_MAX_CHARS:
+                    break
+            elif shown_done:
+                break
+        title = " ".join(str((doc.metadata or {}).get("title") or "").split())
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("could not read the PDF")
+    finally:
+        doc.close()
+    raw = re.sub(r"(\w)-\n(\w)", r"\1\2", "\n".join(parts))  # words hyphenated across lines
+    text = " ".join(raw.split())
+    if not text:
+        raise ValueError("the PDF has no text layer (it may be a scan)")
+    full_text = " ".join(re.sub(r"(\w)-\n(\w)", r"\1\2", "\n".join(every)).split())[:PDF_STORE_MAX_CHARS] \
+        if keep_all else ""
+    # Metadata titles are often file names, template names ("Templates") or empty; the first real
+    # line is the next best title.
+    if len(title.split()) < 2 or title.lower().endswith((".doc", ".docx", ".pdf", ".tex")) or \
+            title.lower().startswith("microsoft word"):
+        title = next((" ".join(line.split()) for line in raw.splitlines() if len(line.strip()) > 3), "")
+    return title[:200], text, full_text
 
 
 def _strip_tags(html: str) -> str:
     html = re.sub(r"(?is)<(script|style|noscript|nav|footer|header|svg)[^>]*>.*?</\1>", " ", html)
     text = re.sub(r"(?s)<[^>]+>", " ", html)
-    text = re.sub(r"&nbsp;|&#160;", " ", text)
-    return " ".join(text.split())
+    return " ".join(_unescape(text).replace("\xa0", " ").split())
 
 
 def _page_text(html: str, url: str) -> tuple[str, str, dict]:
@@ -399,21 +518,41 @@ def _page_text(html: str, url: str) -> tuple[str, str, dict]:
 
 def _scrape_one(url: str) -> dict:
     with _client(follow_redirects=False) as client:
-        final_url, html = _fetch_html(url, client)
-    title, text, info = _page_text(html, final_url)
+        final_url, kind, body = _fetch_page(url, client)
+    full_text = ""
+    if kind == "pdf":
+        (title, text, full_text), info = _pdf_read(body, keep_all=True), {}
+    else:
+        # SEC EDGAR documents start with an SGML header (<DOCUMENT><TYPE>...) before their HTML,
+        # which keeps trafilatura from finding the text.
+        start = body.lower().find("<html") if re.match(r"\s*<DOCUMENT>", body) else -1
+        title, text, info = _page_text(body[start:] if start > 0 else body, final_url)
     if not text:
         raise ValueError("no readable text on the page")
-    return {"url": final_url, "source": _host(final_url), "title": title, **info, "text": text}
+    # A signed storage link (NASA NTRS sends PDFs from one) expires: keep the link that was given,
+    # which is also the one the database result lists, so the page can be cited and matched to it.
+    if re.search(r"[?&](?:X-Amz-Signature|Signature|Expires)=", final_url, re.IGNORECASE):
+        final_url = url
+    # After a redirect (World Bank PDFs move to documents1.worldbank.org) the link that was given
+    # still names the page: a database result lists that one.
+    given = {"requested_url": url} if final_url != url else {}
+    # full_text (PDFs only) is the longer read kept for the run's artifact; it never reaches the model.
+    whole = {"full_text": full_text} if full_text and full_text != text else {}
+    pdf = {"is_pdf": True} if kind == "pdf" else {}  # for the artifact's kind; never shown to the model
+    return {"url": final_url, **given, "source": _host(final_url), "title": title, **info, "text": text, **whole,
+            **pdf}
 
 
 @tool
 def scrape_urls(urls: str, max_chars_per_page: str = "2500") -> str:
-    """Read up to 5 web pages and return each page's main text, without menus or ads.
+    """Read up to 5 web pages or PDFs and return each one's main text, without menus or ads.
 
     urls can be anything containing links: a JSON list, the output of
-    internet_Search_URL_finder, or plain text. Pages whose robots.txt forbids reading,
-    non-public addresses and non-HTML files are skipped. Returns JSON:
-    {pages: [{url, source, title, author?, date?, site?, chars, truncated, text}], failed: [{url, reason}]}.
+    internet_Search_URL_finder, or plain text. PDFs (reports, papers) are read from their
+    first pages; pages whose robots.txt forbids reading, non-public addresses and other
+    files are skipped. requested_url is the link that was given, when a redirect changed it.
+    Returns JSON: {pages: [{url, requested_url?, source, title, author?, date?, site?, chars,
+    truncated, text}], failed: [{url, reason}]}.
     """
     found = [u for u in _extract_urls(urls) if urlparse(u).scheme in ("http", "https")]
     skipped = found[MAX_SCRAPE_URLS:]
@@ -444,6 +583,11 @@ def scrape_urls(urls: str, max_chars_per_page: str = "2500") -> str:
         pool.shutdown(wait=False, cancel_futures=True)
 
     good = [outcomes[u]["ok"] for u in targets if "ok" in outcomes.get(u, {})]
+    for page in good:
+        # Each page's whole text, kept for the run (stored here: the reading threads have no run context).
+        _store_found(page.get("full_text") or page["text"], title=page.get("title") or page["url"],
+                     kind="pdf_text" if page.get("is_pdf") else "web_page",
+                     source_url=page.get("requested_url") or page["url"])
     # Share the output cap between the pages that worked.
     if good:
         per_page = min(per_page, max(500, (SCRAPE_OUTPUT_CAP - 1500) // len(good)))
@@ -451,7 +595,7 @@ def scrape_urls(urls: str, max_chars_per_page: str = "2500") -> str:
     for page in good:
         text, truncated = _cap(page["text"], per_page)
         pages.append({**{k: page[k] for k in ("url", "source", "title")},
-                      **{k: page[k] for k in ("author", "date", "site") if page.get(k)},
+                      **{k: page[k] for k in ("requested_url", "author", "date", "site") if page.get(k)},
                       "chars": len(page["text"]), "truncated": truncated, "text": text})
     failed = [{"url": u, "reason": outcomes.get(u, {}).get("error", "timed out")}
               for u in targets if "ok" not in outcomes.get(u, {})]
@@ -467,10 +611,26 @@ LOOKUP_ENTRY_CAP = 1500
 LOOKUP_OUTPUT_CAP = 8000
 
 
-def _get_json(client: httpx.Client, url: str, params: dict) -> dict | list:
-    response = client.get(url, params=params)
+def _get_json(client: httpx.Client, url: str, params: dict, timeout: float | None = None,
+              headers: dict | None = None) -> dict | list:
+    response = client.get(url, params=params, headers=headers,
+                          timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout)
     response.raise_for_status()
     return response.json()
+
+
+def _year(value) -> str:
+    match = re.search(r"\b(\d{4})\b", str(value or ""))
+    return match.group(1) if match else ""
+
+
+def _https(url) -> str:
+    return re.sub(r"^http://", "https://", str(url or "").strip(), flags=re.IGNORECASE)
+
+
+def _apa_list(names: list[str]) -> list[str]:
+    """APA 7 lists up to 20 authors; with more, the first 19 and the last (author_count says so)."""
+    return names if len(names) <= 20 else names[:19] + names[-1:]
 
 
 def _lookup_wikipedia(client, query, limit):
@@ -601,24 +761,89 @@ def _lookup_arxiv(client, query, limit):
     return results
 
 
-def _lookup_pubmed(client, query, limit):
-    base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
-    ids = (_get_json(client, base + "esearch.fcgi", {"db": "pubmed", "term": query, "retmode": "json",
-                                                     "retmax": limit}).get("esearchresult") or {}).get("idlist") or []
-    if not ids:
-        return []
-    response = client.get(base + "efetch.fcgi", params={"db": "pubmed", "id": ",".join(ids), "retmode": "xml"})
+_NCBI = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+
+
+def _pubmed_articles(client, pmids: list[str]) -> dict[str, dict]:
+    """PubMed records by PMID, in the order NCBI returns them: title, abstract, year, journal."""
+    if not pmids:
+        return {}
+    response = client.get(_NCBI + "efetch.fcgi", params={"db": "pubmed", "id": ",".join(pmids), "retmode": "xml"})
     response.raise_for_status()
     root = ET.fromstring(response.content)
-    results = []
+    records: dict[str, dict] = {}
     for article in root.findall(".//PubmedArticle"):
         pmid = article.findtext(".//PMID", "")
-        title = "".join(article.find(".//ArticleTitle").itertext()) if article.find(".//ArticleTitle") is not None else ""
-        abstract = " ".join("".join(node.itertext()) for node in article.findall(".//Abstract/AbstractText"))
+        node = article.find(".//ArticleTitle")
+        title = "".join(node.itertext()) if node is not None else ""
+        abstract = " ".join("".join(part.itertext()) for part in article.findall(".//Abstract/AbstractText"))
         year = article.findtext(".//PubDate/Year", "") or article.findtext(".//PubDate/MedlineDate", "")[:4]
-        results.append({"title": " ".join(title.split()), "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-                        "text": " ".join(abstract.split()), "data": {"year": year,
-                        "journal": article.findtext(".//Journal/Title", "")}})
+        records[pmid] = {"title": " ".join(title.split()), "abstract": " ".join(abstract.split()),
+                         "year": year, "journal": article.findtext(".//Journal/Title", "")}
+    return records
+
+
+def _lookup_pubmed(client, query, limit):
+    ids = (_get_json(client, _NCBI + "esearch.fcgi", {"db": "pubmed", "term": query, "retmode": "json",
+                                                      "retmax": limit}).get("esearchresult") or {}).get("idlist") or []
+    return [{"title": record["title"], "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", "text": record["abstract"],
+             "data": {"year": record["year"], "journal": record["journal"]}}
+            for pmid, record in _pubmed_articles(client, ids).items()]
+
+
+def _ncbi_name(name: str) -> str:
+    """'Puleh SS' -> 'Puleh, S. S.': NCBI writes the surname, then the initials run together."""
+    parts = " ".join(str(name or "").split()).split(" ")
+    if len(parts) >= 2 and parts[-1].isalpha() and parts[-1].isupper() and len(parts[-1]) <= 4:
+        return f"{' '.join(parts[:-1])}, {' '.join(letter + '.' for letter in parts[-1])}"
+    return " ".join(parts)
+
+
+_TITLE_SMALL_WORDS = frozenset(("a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the",
+                                "to", "with", "und", "der", "die", "das", "de", "la", "le", "et"))
+
+
+def _journal_title(name: str) -> str:
+    """'BMC public health' -> 'BMC Public Health' (NCBI lower-cases many journal names), without
+    the abbreviation NCBI sometimes appends ('Breast cancer research : BCR')."""
+    name = re.sub(r"\s+:\s+[A-Z][A-Z0-9&.\- ]{0,15}$", "", " ".join(str(name or "").split()))
+    words = name.split(" ")
+    keep = lambda i, word: (i > 0 and word in _TITLE_SMALL_WORDS) or not word[:1].islower()  # noqa: E731
+    return " ".join(word if keep(i, word) else word[:1].upper() + word[1:] for i, word in enumerate(words) if word)
+
+
+def _lookup_pmc(client, query, limit):
+    """PubMed Central (free full-text papers): citation data from esummary, abstracts from PubMed.
+    PMC's article pages answer bots with a captcha, so there is no link to read the full text."""
+    # Without sort=relevance PMC lists the newest papers that match any of the words.
+    ids = (_get_json(client, _NCBI + "esearch.fcgi", {"db": "pmc", "term": query, "retmode": "json", "retmax": limit,
+                                                      "sort": "relevance"}).get("esearchresult") or {}).get("idlist") or []
+    if not ids:
+        return []
+    summary =_get_json(client, _NCBI + "esummary.fcgi", {"db": "pmc", "id": ",".join(ids), "retmode": "json"})
+    docs = [doc for doc in ((summary.get("result") or {}).get(uid) for uid in ids) if isinstance(doc, dict)]
+
+    def article_id(doc: dict, kind: str) -> str:
+        return next((str(a.get("value") or "") for a in doc.get("articleids") or [] if a.get("idtype") == kind), "")
+
+    abstracts = _pubmed_articles(client, [pmid for pmid in (article_id(doc, "pmid") for doc in docs) if pmid])
+    results = []
+    for doc in docs:
+        people = [str(a.get("name") or "") for a in doc.get("authors") or []
+                  if a.get("name") and a.get("authtype", "Author") == "Author"]
+        doi, pmcid, pmid = article_id(doc, "doi"), article_id(doc, "pmcid"), article_id(doc, "pmid")
+        doi_url = f"https://doi.org/{doi}" if doi else ""
+        citation = {"year": _year(doc.get("pubdate") or doc.get("epubdate")),
+                    "authors": "; ".join(_ncbi_name(name) for name in _apa_list(people)), "author_count": len(people),
+                    "journal": _journal_title(doc.get("fulljournalname") or doc.get("source") or ""),
+                    "volume": doc.get("volume"), "issue": doc.get("issue"), "pages": doc.get("pages"),
+                    "doi": doi_url, "pmcid": pmcid or f"PMC{doc.get('uid', '')}"}
+        results.append({
+            "title": " ".join(str(doc.get("title") or "").split()),
+            "url": doi_url or f"https://pmc.ncbi.nlm.nih.gov/articles/{citation['pmcid']}/",
+            "text": (abstracts.get(pmid) or {}).get("abstract", ""),
+            "data": {k: v for k, v in citation.items() if v not in (None, "")},
+        })
     return results
 
 
@@ -675,6 +900,132 @@ def _lookup_worldbank(client, query, limit):
     }]
 
 
+def _text_of(value) -> str:
+    """A field the World Bank API sends as text, a list or {"cdata!": text}."""
+    if isinstance(value, dict):
+        value = value.get("cdata!") or value.get("authr") or next(iter(value.values()), "")
+    if isinstance(value, list):
+        value = "; ".join(_text_of(item) for item in value)
+    return " ".join(str(value or "").split())
+
+
+def _lookup_worldbank_reports(client, query, limit):
+    """World Bank Documents & Reports: economic and policy reports, each with its PDF."""
+    data = _get_json(client, "https://search.worldbank.org/api/v3/wds", {
+        "format": "json", "qterm": query, "rows": limit,
+        "fl": "display_title,docdt,docty,authr,repnb,abstracts,pdfurl,url,count",
+    }, timeout=25.0)
+    documents = data.get("documents") if isinstance(data, dict) else None
+    results = []
+    # The documents mapping also carries a "facets" entry; the reports' keys start with "D".
+    for key, doc in (documents or {}).items():
+        if not key.startswith("D") or not isinstance(doc, dict):
+            continue
+        pdf = _https(doc.get("pdfurl"))
+        info = {"year": _year(doc.get("docdt")), "type": _text_of(doc.get("docty")),
+                "report_number": _text_of(doc.get("repnb")), "countries": _text_of(doc.get("count")),
+                "authors": _text_of(doc.get("authr")), "read": pdf}
+        results.append({
+            "title": _text_of(doc.get("display_title")),
+            "url": _https(doc.get("url")) or pdf,
+            "text": _text_of(doc.get("abstracts")),
+            "data": {k: v for k, v in info.items() if v},
+        })
+    return results
+
+
+def _lookup_ntrs(client, query, limit):
+    """NASA Technical Reports Server: reports, papers and presentations, with PDF links."""
+    data = _get_json(client, "https://ntrs.nasa.gov/api/citations/search",
+                     {"q": query, "page.size": limit}, timeout=25.0)
+    results = []
+    for record in data.get("results") or []:
+        record_id = str(record.get("id") or "")
+        if not record_id:
+            continue
+        ordered = sorted(record.get("authorAffiliations") or [], key=lambda a: a.get("sequence", 0))
+        # NTRS writes "Surname, Given"; "; " keeps those commas inside each name.
+        authors = [" ".join(str(((a.get("meta") or {}).get("author") or {}).get("name") or "").split())
+                   for a in ordered]
+        authors = [name for name in authors if name]
+        publications = [p for p in record.get("publications") or [] if isinstance(p, dict)]
+        date = (publications[0].get("publicationDate") if publications else "") or record.get("distributionDate")
+        pdf = ""
+        for download in record.get("downloads") or []:
+            links = download.get("links") or {}
+            link = links.get("pdf") or (links.get("original") if "pdf" in str(download.get("mimetype")) else "")
+            if link:
+                pdf = urljoin("https://ntrs.nasa.gov/", link)
+                break
+        info = {"year": _year(date), "authors": "; ".join(_apa_list(authors)), "author_count": len(authors),
+                "type": str(record.get("stiType") or "").replace("_", " ").capitalize(),
+                "center": str((record.get("center") or {}).get("name") or ""), "document_id": record_id,
+                "read": pdf}
+        results.append({
+            "title": " ".join(str(record.get("title") or "").split()),
+            "url": f"https://ntrs.nasa.gov/citations/{record_id}",
+            "text": " ".join(str(record.get("abstract") or "").split()),
+            "data": {k: v for k, v in info.items() if v},
+        })
+    return results
+
+
+SEC_FORMS = "10-K,10-Q,8-K,20-F"
+SEC_FORM_NAMES = {"10-K": "annual report", "20-F": "annual report", "10-Q": "quarterly report",
+                  "8-K": "current report"}
+SEC_YEARS = 5  # full-text search looks back this many years; older filings rarely help a review
+
+
+def _sec_title(source: dict) -> str:
+    """'Form 10-K annual report for the period ending 2025-12-31', or for an 8-K exhibit
+    'Form 8-K current report of 2026-03-12, exhibit EX-99.1 (Press release)'."""
+    form, period = str(source.get("form") or ""), str(source.get("period_ending") or "")
+    title = f"Form {form} {SEC_FORM_NAMES.get(form, 'filing')}".strip() if form else "SEC filing"
+    if period:  # an 8-K's "period" is the date of the event it reports
+        title += f" of {period}" if form == "8-K" else f" for the period ending {period}"
+    kind = str(source.get("file_type") or "")
+    if kind and kind != form:
+        description = " ".join(str(source.get("file_description") or "").split())
+        same = lambda text: re.sub(r"[^a-z0-9]", "", text.lower()).replace("exhibit", "ex")  # noqa: E731
+        title += f", exhibit {kind}"
+        if description and same(description) != same(kind):
+            title += f" ({description.capitalize()})"
+    return title
+
+
+def _lookup_edgar(client, query, limit):
+    """SEC EDGAR full-text search over annual (10-K, 20-F), quarterly (10-Q) and current (8-K)
+    reports. It finds documents, not snippets: the page reader reads the filing."""
+    today = dt.date.today()
+    url = "https://efts.sec.gov/LATEST/search-index"
+    data = _get_json(client, url, {
+        "q": query, "forms": SEC_FORMS, "dateRange": "custom",
+        "startdt": (today - dt.timedelta(days=round(365.25 * SEC_YEARS))).isoformat(), "enddt": today.isoformat(),
+    }, headers=_sec_headers(url))
+    # One hit per file; keep one per filing, preferring its main document over an exhibit.
+    filings: dict[str, tuple[dict, str]] = {}
+    for hit in (data.get("hits") or {}).get("hits") or []:
+        source = hit.get("_source") or {}
+        accession, _, filename = str(hit.get("_id") or "").partition(":")
+        if not accession or not filename or not source.get("ciks"):
+            continue
+        main = source.get("file_type") == source.get("form")
+        if accession not in filings or (main and filings[accession][0].get("file_type") != filings[accession][0].get("form")):
+            filings[accession] = (source, filename)
+    results = []
+    for accession, (source, filename) in list(filings.items())[:limit]:
+        cik = str(source["ciks"][0]).strip().lstrip("0") or "0"  # the archive path drops leading zeros
+        link = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{filename}"
+        display = str((source.get("display_names") or [""])[0])
+        company = re.sub(r"\s*\(CIK \d+\)", "", display)
+        company = " ".join(re.sub(r"\s*\([A-Z0-9.\-]{1,12}(?:,\s*[A-Z0-9.\-]{1,12})*\)\s*$", "", company).split())
+        info = {"company": company, "form": str(source.get("form") or ""), "filed": str(source.get("file_date") or ""),
+                "period": str(source.get("period_ending") or ""), "year": _year(source.get("file_date")), "read": link}
+        results.append({"title": _sec_title(source), "url": link, "text": "",
+                        "data": {k: v for k, v in info.items() if v}})
+    return results
+
+
 def _lookup_books(client, query, limit):
     data = _get_json(client, "https://openlibrary.org/search.json",
                      {"q": query, "limit": limit, "fields": "key,title,author_name,first_publish_year,subject"})
@@ -685,19 +1036,85 @@ def _lookup_books(client, query, limit):
             for d in data.get("docs") or []]
 
 
+# The wire services the news source searches first. Reuters forbids reading its pages (robots.txt
+# and HTTP 401), so its articles are found and cited from their snippets but never offered to read.
+NEWS_WIRES = ("apnews.com", "reuters.com")
+_UNREADABLE_NEWS = ("reuters.com",)
+GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
+GDELT_SPACING_S = 5.0  # GDELT allows one request every 5 seconds
+_gdelt_lock = threading.Lock()
+_gdelt_last = [0.0]
+
+
+def _wire_news(query: str, limit: int) -> list[dict]:
+    """AP and Reuters articles from the news search engine, with their dates and snippets. Each
+    wire is searched on its own, AP first: together, Reuters crowds out AP, whose pages can be read."""
+    engine, deadline = _ddgs(), time.monotonic() + SEARCH_BUDGET_S
+    per_wire: list[list] = []
+    failure: Exception | None = None
+    for domain in NEWS_WIRES:
+        try:
+            hits = _search(engine, "news", f"{query} site:{domain}", limit, deadline)
+        except Exception as exc:  # one wire failing should not lose the other
+            failure = exc
+            continue
+        # Engines mix in other sites; keep the wire's own articles.
+        per_wire.append([item for item in hits if isinstance(item, dict) and _on_site(
+            _host(str(item.get("url") or item.get("href") or "")), (domain,))])
+    if not any(per_wire) and failure is not None:
+        raise failure
+    # Take the wires in turn (AP, Reuters, AP, ...) so both appear in a short list.
+    items = [hits[i] for i in range(limit) for hits in per_wire if i < len(hits)]
+    results: list[dict] = []
+    for item in items:
+        url = str(item.get("url") or item.get("href") or "").strip()
+        host = _host(url)
+        if any(r["url"] == url for r in results):
+            continue
+        info = {"date": str(item.get("date") or "")[:10], "site": host,
+                "read": "" if _on_site(host, _UNREADABLE_NEWS) else url}
+        results.append({"title": " ".join(str(item.get("title") or "").split()), "url": url,
+                        "text": " ".join(str(item.get("body") or "").split()),
+                        "data": {k: v for k, v in info.items() if v}})
+    return results[:limit]
+
+
+def _gdelt_news(client, query: str, limit: int) -> list[dict]:
+    """Articles from every news site GDELT watches, newest first. Calls are kept 5 seconds apart
+    and a rate-limit answer is retried once."""
+    params = {"query": f"{query} sourcelang:english", "mode": "artlist", "format": "json",
+              "maxrecords": max(limit, 3), "sort": "datedesc"}
+    for attempt in range(2):
+        with _gdelt_lock:
+            wait = _gdelt_last[0] + GDELT_SPACING_S - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                response = client.get(GDELT_URL, params=params, timeout=25.0)  # GDELT is slow
+            finally:
+                _gdelt_last[0] = time.monotonic()
+        if response.status_code == 429 and attempt == 0:
+            continue
+        response.raise_for_status()
+        try:
+            data = response.json()
+        except ValueError:  # GDELT answers rate limits and bad queries with plain text
+            raise ValueError(" ".join(response.text.split())[:200] or "GDELT returned no data")
+        return [{"title": a.get("title", ""), "url": a.get("url", ""), "text": "",
+                 "data": {k: v for k, v in {"date": a.get("seendate", ""), "site": a.get("domain", ""),
+                          "read": "" if _on_site(str(a.get("domain") or ""), _UNREADABLE_NEWS)
+                          else a.get("url", "")}.items() if v}}
+                for a in (data.get("articles") or [])[:limit]]
+    return []
+
+
 def _lookup_news(client, query, limit):
-    # GDELT is slow; give it longer than the other sources.
-    response = client.get("https://api.gdeltproject.org/api/v2/doc/doc", timeout=25.0,
-                          params={"query": query, "mode": "artlist", "format": "json",
-                                  "maxrecords": max(limit, 3), "sort": "datedesc"})
-    response.raise_for_status()
+    """AP and Reuters first; when they have nothing, every news site GDELT watches."""
     try:
-        data = response.json()
-    except ValueError:  # GDELT answers rate limits and bad queries with plain text
-        raise ValueError(" ".join(response.text.split())[:200] or "GDELT returned no data")
-    return [{"title": a.get("title", ""), "url": a.get("url", ""), "text": "",
-             "data": {"date": a.get("seendate", ""), "site": a.get("domain", "")}}
-            for a in (data.get("articles") or [])[:limit]]
+        results = _wire_news(query, limit)
+    except Exception:
+        results = []  # the news engine is rate-limited now and then; GDELT is the fallback
+    return results or _gdelt_news(client, query, limit)
 
 
 _LOOKUPS = {
@@ -706,7 +1123,11 @@ _LOOKUPS = {
     "scholar": _lookup_scholar,
     "arxiv": _lookup_arxiv,
     "pubmed": _lookup_pubmed,
+    "pmc": _lookup_pmc,
     "worldbank": _lookup_worldbank,
+    "worldbank_reports": _lookup_worldbank_reports,
+    "ntrs": _lookup_ntrs,
+    "edgar": _lookup_edgar,
     "books": _lookup_books,
     "news": _lookup_news,
 }
@@ -718,8 +1139,12 @@ def factual_lookup(query: str, source: str = "wikipedia", max_results: str = "3"
 
     source: wikipedia (article intros, the default), wikidata (structured facts such as
     dates, population, capital), scholar (OpenAlex papers with abstracts), arxiv (science
-    preprints), pubmed (medical abstracts), worldbank (country statistics, e.g.
-    'GDP per capita Mexico'), books (Open Library), news (recent articles via GDELT).
+    preprints), pubmed (medical abstracts), pmc (PubMed Central papers with full citation
+    details and abstracts), worldbank (country statistics, e.g. 'GDP per capita Mexico'),
+    worldbank_reports (World Bank economic and policy reports), ntrs (NASA technical
+    reports), edgar (SEC company filings such as 10-K annual reports), books (Open
+    Library), news (AP and Reuters articles, else GDELT). A result whose data has a read
+    link (a PDF, filing or article) can be passed to scrape_urls to read its text.
     Returns JSON: {query, source, results: [{title, url, text, data?}], error?}.
     """
     text = " ".join(str(query or "").split())
@@ -738,7 +1163,11 @@ def factual_lookup(query: str, source: str = "wikipedia", max_results: str = "3"
             results = lookup(client, text, limit)[:limit]
     except Exception as exc:
         if isinstance(exc, httpx.HTTPStatusError):
-            message = f"HTTP {exc.response.status_code} from {_host(str(exc.request.url))}"
+            host = _host(str(exc.request.url))
+            message = f"HTTP {exc.response.status_code} from {host}"
+            if exc.response.status_code == 403 and _on_site(host, ("sec.gov",)):
+                message += (f". The SEC asks automated clients to name a contact: the user can set the "
+                            f"{SEC_USER_AGENT_ENV} environment variable to 'Name contact-email' and restart Novous")
         elif isinstance(exc, httpx.TimeoutException):
             message = "the source timed out"
         else:
@@ -746,6 +1175,11 @@ def factual_lookup(query: str, source: str = "wikipedia", max_results: str = "3"
         out["error"] = message
         return _dump(out)
 
+    if results:
+        # Every result, uncut, kept for the run (the reply below is cut to fit the model's context).
+        _store_found(json.dumps({"query": text, "source": name, "results": results}, ensure_ascii=False, indent=1,
+                                default=str),
+                     kind="lookup_result", title=f"{name}: {text}", mime_type="application/json")
     budget = LOOKUP_OUTPUT_CAP
     for item in results:
         entry_cap = max(200, min(LOOKUP_ENTRY_CAP, budget // max(1, len(results))))

@@ -365,7 +365,10 @@ Novous runs these checks in order and stops at the first failure:
    - the agent has not reached its `max_calls`.
 4. **Finish (complete):** the current position has an edge to `FINISH`.
 5. **No progress:** reject a delegation whose agent and normalized task text match a task already
-   `done`. Normalizing means lower-casing and collapsing whitespace.
+   `done`. Normalizing means lower-casing and collapsing whitespace. A Novous step (`novous_steps/`,
+   such as Build references or Check citations) acts on the latest work, not on its task text, so it
+   may get the same task again once an agent's work has finished after the earlier task: "Build the
+   references" on the writer's fixed draft is a new job.
 
 **On rejection,** Novous records a `decision` entry marked rejected. It then sends the Lead a
 follow-up message in the same cycle:
@@ -503,12 +506,37 @@ The coding scratchpad kinds are unchanged.
 | `task` | `orchestrator` | `T4 task → writer` | Task and expected output |
 | `result` | member id | `T4 result (done)` / `T4 result (failed)` | The member's reply, or the error |
 | `summary` | lead id | `Final answer` | The consolidation reply |
+| `handoff` | `orchestrator` | `T4 handoff (done)` | Novous5-v1: the handoff record built by code (below) |
 | `note` | anyone | free | As today |
 
 Entries stay immutable. For Lead calls, the measured prompt tokens arrive in the `decision` entry
 that follows the call (`measured_prompt_tokens`), and the viewer merges them with the call's
 `context` entry. For members, measured usage arrives through the `AGENT_USAGE` telemetry event, which
 fills the agent meters, and through `CONTEXT_USAGE` after each tool round.
+
+### 11.1 Handoff records and artifacts (Novous5-v1)
+
+After each task, `_record_handoff` stores the task's result (`task_result`) and, when it differs, the
+member's own output (`task_output`) as artifacts, then posts a `handoff` entry. The record comes from
+`orchestration_engine` execution (`build_handoff`) and holds only recorded facts, never the model's claims:
+
+- the task (id, cycle, agent, objective, expected output, status, times, error) and `status` in UAH terms
+  (`COMPLETED`, `FAILED`, `INCOMPLETE`, `BLOCKED`);
+- `input`: the task it was given (`from_task`), that result's artifact and how many characters were shown of
+  the total;
+- `actions_performed`: this member's tool calls with their arguments (from the run's tool evidence);
+  `tool_failures` from `TOOL_CALL_END` errors;
+- `artifacts_created` (pages, PDFs, lookups the task's tools stored) and `supporting_evidence` (their URLs);
+- `checks` (check entries titled with the task id), `skill_results`, `verified`, `child_trace_id`;
+- `output_artifact_id`, `result_artifact_id`, `result_entry_id`.
+
+The record stays under 20,000 characters (tool arguments go first) and a failure to write it never breaks
+the run. Saved reports (`_save_file`) become `report` artifacts whose parent is the writer's output.
+
+**Where cut text continues.** When a member's input is cut at 3,000 characters (the previous result, the
+Manager's input, the problems a step sends back) and the member has the `read_artifact` tool, one line
+follows the cut: `[Cut at 3,000 of 12,431 characters. To read the rest, call read_artifact with artifact_id
+"A7" and offset "3000".]` Members without the tool get exactly the text they got before.
 
 ## 12. Prompt templates
 
@@ -902,7 +930,7 @@ for generic squads.
 | `LEAD_DECISION` | `cycle`, `action`, `agent_id`, `status` (`success` / `rejected`) |
 | `TASK_STATUS` | `task_id`, `agent_id`, `status`, `cycle` |
 | `SCRATCHPAD_ENTRY` | `entry_id`, `kind`, `author`, `version` |
-| `CONTEXT_USAGE` | `agent_id`, `task_id`, `round`, `estimated_tokens`, `num_ctx`, `percent` |
+| `CONTEXT_USAGE` | `agent_id`, `task_id`, `round`, `estimated_tokens`, `num_ctx`, `percent`, `request_id` (Novous5-v1: the call's exact request in the run archive) |
 
 New `_SAFE_STATUSES` values: `rejected`, `done`, `failed`, `timed_out`, `incomplete`. The `pattern`
 field of `RUN_STARTED` also accepts `lead`.
@@ -1049,8 +1077,9 @@ field of `RUN_STARTED` also accepts `lead`.
       in-text citation to use.
     - It matches the writer's citations to those sources, corrects their form and writes the REFERENCES list
       in APA 7 from the tool data (`novous_steps/citations.py`).
-    - The literature-review pipeline is writer → build-references → check-citations → save-file, with edges
-      from both steps back to the writer.
+    - The literature-review pipeline ends review_writer → build-references → check-citations → FINISH, with
+      edges from both steps back to the writer (no save-file step). Before the writer, the Lead picks one of
+      five database finders, with OpenAlex as the backup, and the page reader reads the finder's `Read:` links.
   - **View Python code** in the builder's inspector shows a step's code (`GET /api/novous-steps/{id}/code`,
     `SquadArchitect.step_code`). For a standalone step, that is its module and the package modules it uses.
     For a built-in step, it is the `LeadPattern` methods.

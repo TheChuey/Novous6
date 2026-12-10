@@ -177,6 +177,21 @@ See [Scratchpad memory](../scratchpadMemory/README_scratchpadMemory.md#squad-run
 
 RAG and generic-pattern streams leave out prompts, tool arguments and document text. Code-squad events do include the agent's text and code (`AGENT_TOKEN`, `AGENT_DONE`, and `EDITOR_CODE_UPDATE`'s `content`).
 
+### Orchestration Engine hooks (Novous5-v1)
+
+Orchestration uses three capabilities of `orchestration_engine/` through their interfaces:
+
+- **Telemetry.** The `TelemetryBus` singleton forwards every event (not `AGENT_TOKEN`) to the run archive, and
+  `run_results` writes each result there and reads it back once memory no longer has it, so
+  `GET /api/orchestration/runs/{id}` works after a reload. Agent turns (`Agent.on_request`, set in
+  `run_agent_turn`) and the Lead's own calls (`_chat`) archive the exact request before each model call;
+  `CONTEXT_USAGE` carries its `request_id`. `telemetry_bus.task_context(task_id)` / `current_task()` tell tools
+  which Lead task they serve.
+- **Artifacts.** Each Lead task's result and own output, saved reports and Manager handoffs are stored as
+  artifacts (`store_artifact`, which never raises). The run result adds `last_work_artifact_id`.
+- **Execution.** After each Lead task, `_record_handoff` posts a `handoff` scratchpad entry: the record
+  `execution_engine.build_handoff` makes from what ran (see LEAD_ORCHESTRATION.md, section 11).
+
 ## REST API
 
 `POST /api/orchestration/run`

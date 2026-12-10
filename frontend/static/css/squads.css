@@ -62,6 +62,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
+a.nav-menu-item { text-decoration: none; }
 .nav-menu-item:hover, .nav-menu-item:focus-visible { color: var(--text-main); background: var(--bg-elev); outline: none; }
 .nav-menu-item[aria-current] { color: var(--text-main); box-shadow: inset 2px 0 0 var(--primary); }
 #health-badge { flex-shrink: 0; }

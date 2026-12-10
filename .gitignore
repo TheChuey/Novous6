@@ -24,6 +24,8 @@ file_manager/workspace/sandbox/
 # Folder locations on this computer (sandbox, RAG-Memory, extra file-manager folders)
 path_change/paths.json
 orchestration/data/
+# Orchestration Engine stores (artifacts, the run archive): run data
+orchestration_engine/*/data/
 modelProfiles/data/
 
 # Saved test suite run history (suite definitions under workspace/saved_test_suites are tracked)

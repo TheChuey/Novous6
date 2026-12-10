@@ -2,18 +2,40 @@
   "version": 1,
   "id": "literature-review",
   "name": "Literature Review",
-  "description": "Searches free factual sources, reads the pages and writes an APA-cited literature review whose references are checked.",
-  "objective": "Write a short literature review on the user's topic with APA 7 citations whose references pass the citation check.",
+  "description": "Picks the database that fits the topic (PubMed Central, World Bank reports, NASA NTRS, SEC EDGAR or AP/Reuters news, with OpenAlex as backup), reads the sources including PDF reports, and writes an APA-cited literature review whose references Novous builds and checks.",
+  "objective": "Write a short literature review on the user's topic from the database that fits it, with APA 7 citations whose references pass the citation check.",
   "pattern": "lead",
   "lead": "lead_literature_review",
   "members": [
+    "pmc_finder",
+    "worldbank_finder",
+    "ntrs_finder",
+    "edgar_finder",
+    "news_finder",
     "source_finder",
     "url_finder",
     "page_reader",
-    "review_writer"
+    "review_writer",
+    "build-references",
+    "check-citations"
   ],
   "pipeline": {
     "nodes": [
+      {
+        "agent": "pmc_finder"
+      },
+      {
+        "agent": "worldbank_finder"
+      },
+      {
+        "agent": "ntrs_finder"
+      },
+      {
+        "agent": "edgar_finder"
+      },
+      {
+        "agent": "news_finder"
+      },
       {
         "agent": "source_finder"
       },
@@ -28,12 +50,98 @@
         "agent": "review_writer",
         "max_calls": 3,
         "timeout_s": 600
+      },
+      {
+        "agent": "build-references"
+      },
+      {
+        "agent": "check-citations"
       }
     ],
     "edges": [
       [
         "START",
+        "pmc_finder"
+      ],
+      [
+        "START",
+        "worldbank_finder"
+      ],
+      [
+        "START",
+        "ntrs_finder"
+      ],
+      [
+        "START",
+        "edgar_finder"
+      ],
+      [
+        "START",
+        "news_finder"
+      ],
+      [
+        "START",
         "source_finder"
+      ],
+      [
+        "pmc_finder",
+        "source_finder"
+      ],
+      [
+        "pmc_finder",
+        "url_finder"
+      ],
+      [
+        "pmc_finder",
+        "page_reader"
+      ],
+      [
+        "worldbank_finder",
+        "source_finder"
+      ],
+      [
+        "worldbank_finder",
+        "url_finder"
+      ],
+      [
+        "worldbank_finder",
+        "page_reader"
+      ],
+      [
+        "ntrs_finder",
+        "source_finder"
+      ],
+      [
+        "ntrs_finder",
+        "url_finder"
+      ],
+      [
+        "ntrs_finder",
+        "page_reader"
+      ],
+      [
+        "edgar_finder",
+        "source_finder"
+      ],
+      [
+        "edgar_finder",
+        "url_finder"
+      ],
+      [
+        "edgar_finder",
+        "page_reader"
+      ],
+      [
+        "news_finder",
+        "source_finder"
+      ],
+      [
+        "news_finder",
+        "url_finder"
+      ],
+      [
+        "news_finder",
+        "page_reader"
       ],
       [
         "source_finder",
@@ -49,6 +157,22 @@
       ],
       [
         "review_writer",
+        "build-references"
+      ],
+      [
+        "build-references",
+        "check-citations"
+      ],
+      [
+        "build-references",
+        "review_writer"
+      ],
+      [
+        "check-citations",
+        "review_writer"
+      ],
+      [
+        "check-citations",
         "FINISH"
       ]
     ],
@@ -62,25 +186,53 @@
         "x": 60.0,
         "y": 290.0
       },
+      "pmc_finder": {
+        "x": 187.0,
+        "y": 65.0
+      },
+      "worldbank_finder": {
+        "x": 187.0,
+        "y": 155.0
+      },
+      "ntrs_finder": {
+        "x": 187.0,
+        "y": 245.0
+      },
+      "edgar_finder": {
+        "x": 187.0,
+        "y": 335.0
+      },
+      "news_finder": {
+        "x": 187.0,
+        "y": 425.0
+      },
       "source_finder": {
-        "x": 169.0,
-        "y": 195.0
+        "x": 187.0,
+        "y": 515.0
       },
       "url_finder": {
-        "x": 322.0,
-        "y": 409.0
+        "x": 553.0,
+        "y": 213.0
       },
       "page_reader": {
-        "x": 404.0,
-        "y": 197.0
+        "x": 567.0,
+        "y": 360.0
       },
       "review_writer": {
-        "x": 627.0,
-        "y": 298.0
+        "x": 815.0,
+        "y": 372.0
+      },
+      "build-references": {
+        "x": 822.0,
+        "y": 247.0
+      },
+      "check-citations": {
+        "x": 816.0,
+        "y": 164.0
       },
       "FINISH": {
-        "x": 850.0,
-        "y": 290.0
+        "x": 838.0,
+        "y": 29.0
       }
     },
     "micro": {

@@ -241,13 +241,16 @@ export async function openSquadScratchpad(preferredRun = '', { view: initialView
       <label>Type <select class="form-select" data-role="kind"><option value="">All types</option>
         <option>plan</option><option>code</option><option>test</option><option>fix</option>
         <option>summary</option><option>note</option>
-        <option>context</option><option>decision</option><option>task</option><option>result</option></select></label>
+        <option>context</option><option>decision</option><option>task</option><option>result</option>
+        <option>check</option><option>handoff</option></select></label>
       <div class="sp-view-toggle" role="group" aria-label="View">
         <button type="button" class="cb-btn" data-view="entries">Entries</button>
         <button type="button" class="cb-btn" data-view="context">Context window</button>
       </div>
       <label class="sp-follow" data-role="follow-label"><span><input type="checkbox" data-role="follow" checked> Follow newest call</span></label>
       <button type="button" class="cb-btn" data-action="refresh">Refresh</button>
+      <a class="cb-btn" data-role="inspect" href="/run-inspector" target="_blank" rel="noopener"
+         title="Open this run in the Run Inspector (new tab)">Inspect run ↗</a>
       <button type="button" class="cb-btn" data-action="print">Print / Save PDF</button>
       <button type="button" class="cb-btn cb-btn-danger" data-action="clear">Clear notepad</button>
       <button type="button" class="cb-btn cb-btn-danger" data-action="clear-squad"
@@ -294,6 +297,7 @@ export async function openSquadScratchpad(preferredRun = '', { view: initialView
     onNativeClear: () => clearNotepad().catch(err => { status.textContent = `Could not clear: ${err.message}`; }),
   });
   const clearSquadButton = dialog.querySelector('[data-action="clear-squad"]');
+  const inspectLink = dialog.querySelector('[data-role="inspect"]');
   let runList = [];
 
   dialog.addEventListener('close', () => {
@@ -396,6 +400,7 @@ export async function openSquadScratchpad(preferredRun = '', { view: initialView
   }
   /** "Clear all <squad> notepads" names the selected run's squad. */
   function showSquadButton() {
+    inspectLink.href = run ? `/run-inspector?run=${encodeURIComponent(run.run_id)}` : '/run-inspector';
     clearSquadButton.disabled = !run;
     clearSquadButton.textContent = run ? `Clear all ${run.squad_id} notepads` : 'Clear all squad notepads';
   }

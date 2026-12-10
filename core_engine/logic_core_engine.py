@@ -988,6 +988,10 @@ class Agent:
         self.should_stop: Callable[[], bool] | None = None
         self.deadline: float | None = None
         self.on_round: Callable[[dict], None] | None = None
+        # Set by squad runs: called with each request exactly as it goes to the model ({model, messages,
+        # tools, options, format}; no timeout) and the round number, before the call. It returns the id the
+        # request was archived under, which on_round then reports as request_id. Off for chat.
+        self.on_request: Callable[[dict, int], str | None] | None = None
         # Squad runs turn this on: a reply that is nothing but a call to a tool the agent does not
         # have (small models reply {"name": "report_success", ...} after writing their work into a
         # note) gets one correction asking for the result itself, instead of becoming the result.
@@ -1018,6 +1022,13 @@ class Agent:
             if remaining <= 0:
                 raise AgentTurnStopped("timed_out", "The agent ran out of time.", self._partial_reply())
             kwargs["timeout"] = remaining
+        request_id = None
+        if self.on_request is not None:
+            try:
+                request_id = self.on_request({key: value for key, value in kwargs.items() if key != "timeout"},
+                                             round_index)
+            except Exception:
+                request_id = None  # recording must never break the agent's turn
         try:
             res = serialized_ollama_chat(**kwargs)
         except TimeoutError as exc:
@@ -1027,6 +1038,7 @@ class Agent:
             measured = context_window.read_field(res, "prompt_eval_count")
             try:
                 self.on_round({
+                    **({"request_id": request_id} if request_id else {}),
                     "round": round_index,
                     "estimated_tokens": int(measured) if measured else round(estimate * self.calibration),
                     "measured": bool(measured),
@@ -1658,7 +1670,8 @@ class ToolCatalog:
         "max_results": "Maximum number of results to return, as a number. Default given in the tool.",
         "urls": "The web links to read: a JSON list, the URL finder's result, or text containing http links. At most 5 are read.",
         "max_chars_per_page": "Most characters of text to keep from each page, 500 to 5000. Default 2500.",
-        "source": "Where to look: wikipedia (default), wikidata, scholar, arxiv, pubmed, worldbank, books, or news.",
+        "source": "Where to look: wikipedia (default), wikidata, scholar, arxiv, pubmed, pmc, worldbank, "
+                  "worldbank_reports, ntrs, edgar, books, or news.",
     }
 
     def _prompt_entries(self) -> dict[str, dict]:

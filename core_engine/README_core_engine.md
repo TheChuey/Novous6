@@ -17,3 +17,8 @@ module name, not an import of another component's internals), and MCP tools thro
 `mcpServers.interface_mcpServers`. core_engine imports editor and modelProfiles when it loads; it reaches
 orchestration, codebuilder, tools and ragMemory only lazily (inside the built-in tools), because those
 components import core_engine.
+
+`Agent.on_request` (Novous5-v1) is an optional callback, like `on_round`: before each model call it receives the
+request (`{model, messages, tools, options, format}`) and the round, and may return a request id that
+`on_round` then reports. Orchestration sets it to archive exact requests; a failing callback never stops the
+turn. core_engine imports nothing from `orchestration_engine`.

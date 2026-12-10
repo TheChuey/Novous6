@@ -5,6 +5,7 @@ const CATEGORIES = [
     'write_coding_scratchpad', 'read_coding_scratchpad',
     'write_chat_scratchpad', 'read_chat_scratchpad',
     'write_squad_scratchpad', 'read_squad_scratchpad', 'clear_squad_scratchpad',
+    'read_artifact',
   ] },
   { label: 'Files & workspace', names: [
     'map_files', 'read_file', 'write_file', 'delete_file', 'create_folder',

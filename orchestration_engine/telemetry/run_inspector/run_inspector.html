@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Run Inspector</title>
+  <link rel="stylesheet" href="/run-inspector/static/css/run_inspector.css">
+</head>
+<body>
+  <div class="ri-app" data-role="app">
+    <aside class="ri-left" id="ri-left" aria-label="Execution timeline">
+      <div class="ri-left-head">
+        <div class="ri-row">
+          <select class="ri-select ri-grow" data-role="run" aria-label="Run"></select>
+          <button type="button" class="ri-btn ri-btn-icon" data-role="collapse" title="Hide the timeline" aria-label="Hide the timeline">&#x2039;</button>
+        </div>
+        <div class="ri-row">
+          <span class="ri-live" data-role="live" hidden>Live</span>
+          <p class="ri-run-meta" data-role="run-meta"></p>
+          <button type="button" class="ri-btn ri-btn-sm" data-role="refresh">Refresh</button>
+        </div>
+      </div>
+      <nav class="ri-left-body" data-role="timeline" aria-label="Run steps"></nav>
+    </aside>
+    <div class="ri-splitter" data-role="splitter" role="separator" tabindex="0" aria-orientation="vertical"
+         aria-controls="ri-left" aria-label="Resize the timeline (arrow keys; double-click restores 20/80; Enter hides it)"></div>
+    <main class="ri-right">
+      <div class="ri-tabbar">
+        <button type="button" class="ri-btn ri-btn-sm" data-role="reopen" hidden>&#x203A; Timeline</button>
+        <div class="ri-tabs" role="tablist" aria-label="Inspector views">
+          <button type="button" role="tab" data-tab="execution" aria-controls="ri-panel">Execution</button>
+          <button type="button" role="tab" data-tab="context" aria-controls="ri-panel">Context Window</button>
+          <button type="button" role="tab" data-tab="scratchpad" aria-controls="ri-panel">Scratchpad</button>
+          <button type="button" role="tab" data-tab="artifacts" aria-controls="ri-panel">Artifacts</button>
+          <button type="button" role="tab" data-tab="routing" aria-controls="ri-panel">Data Routing</button>
+        </div>
+        <label class="ri-agent">Agent <select class="ri-select" data-role="agent"></select></label>
+        <button type="button" class="ri-btn ri-btn-primary" data-role="open-final">Final answer</button>
+      </div>
+      <p class="ri-status" data-role="status" role="status" aria-live="polite"></p>
+      <section class="ri-panel" id="ri-panel" data-role="panel" role="tabpanel" tabindex="-1"></section>
+    </main>
+  </div>
+  <div class="ri-final" data-role="final" role="dialog" aria-label="Final answer" hidden></div>
+  <script type="module" src="/run-inspector/static/js/run_inspector.js"></script>
+</body>
+</html>

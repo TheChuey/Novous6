@@ -109,7 +109,10 @@ function wireHeader() {
   });
   menu.addEventListener('click', event => {
     const item = event.target.closest('[data-tab]');
-    if (!item) return;
+    if (!item) {
+      if (event.target.closest('a')) close();  // a link (Run Inspector) opens in its own tab
+      return;
+    }
     close();
     switchTab(item.dataset.tab);
   });

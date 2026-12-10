@@ -7,3 +7,13 @@
 | `logic_tools.py` | The first-party tools (scratchpads, `call_subagent`, knowledge, file tools) and the classes behind them: `WorkspaceFileTools`, `CodeChangePreview`, `ToolRegistryService`. |
 | `web_tools.py`, `promoted_tools.py` | Tool plugin modules: the tool catalog loads every `.py` here except the component's own files. `promoted_tools.py` is rewritten when a tested tool is promoted. |
 | `data/` | Tool prompt wording and drafts (data, not code). |
+
+Novous5-v1 (`orchestration_engine` artifacts):
+
+- `read_artifact(artifact_id, offset)` in `logic_tools.py` reads an artifact of the current squad run, 8,000
+  characters at a time, and says how to read on. It is not given to any agent by default; a member that has it
+  is told, where its input was cut, which artifact holds the rest.
+- `web_tools.py` stores what it finds, whole, for the run it serves: `scrape_urls` each page (a PDF up to 300
+  pages and 1,000,000 characters, while the model still gets the same first pages as before) and
+  `factual_lookup` its uncut results. Outside a squad run nothing is stored, and storing never changes what
+  the tool returns.

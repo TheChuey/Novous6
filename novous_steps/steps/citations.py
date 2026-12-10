@@ -2,7 +2,8 @@
 
 Shared by the Build references and Check citations steps. Sources come only from tool results
 (factual_lookup and scrape_urls), never from a model's reply, so a reference built here cannot be
-invented. Standard library only.
+invented. A page read from a database record's own link (a report's PDF, a filing) merges into that
+record, so it is cited once with the record's data. Standard library only.
 """
 from __future__ import annotations
 
@@ -38,7 +39,10 @@ SITE_NAMES = {
     "cia.gov": "Central Intelligence Agency",
     "census.gov": "U.S. Census Bureau",
     "pubmed.ncbi.nlm.nih.gov": "PubMed",
+    "pmc.ncbi.nlm.nih.gov": "PubMed Central",
     "nih.gov": "National Institutes of Health",
+    "ntrs.nasa.gov": "NASA Technical Reports Server",
+    "sec.gov": "U.S. Securities and Exchange Commission",
     "usgs.gov": "U.S. Geological Survey",
     "arxiv.org": "arXiv",
     "openalex.org": "OpenAlex",
@@ -64,23 +68,29 @@ UPPER = re.escape("".join(ch for ch in map(chr, range(0x0530)) if ch.isupper()))
 PAREN_GROUP_RE = re.compile(r"\(([^()]{2,400})\)")
 PART_RE = re.compile(rf"^(?P<lead>\s*(?:(?:e\.g\.|i\.e\.|see also|see|cf\.|as cited in)\s*,?\s*)?)"
                      rf"(?P<name>[{UPPER}\"“'‘].*?),?\s+(?P<year>{YEAR})(?P<rest>\s*,.*)?\s*$", re.DOTALL)
-NAME_WORD = rf"[{UPPER}][\w'’\-�]+"
+NAME_WORD = rf"[{UPPER}][\w'’\-‐‑�]+"
 NARRATIVE_RE = re.compile(rf"(?<![\w�])(?P<name>{NAME_WORD}(?:\s+et\s+al\.|\s+(?:and|&)\s+{NAME_WORD})?"
                           rf"|[\"“][^\"”\n]{{1,150}}[\"”])\s+\((?P<year>{YEAR})\)")
 
 
 # --- Text helpers --------------------------------------------------------------------------------
 
+# Typographic hyphens some databases put in names ("Al‐Assaf" with U+2010) read as "-", so a writer who
+# types a plain hyphen still matches, and soft hyphens go.
+HYPHENS = str.maketrans({"‐": "-", "‑": "-", "‒": "-", "−": "-", "­": ""})
+
+
 def clean(text: object) -> str:
-    """Tags and entities removed, white space collapsed (titles from APIs carry <i>, &amp; ...)."""
-    value = html.unescape(re.sub(r"<[^>]+>", " ", str(text or "")))
+    """Tags and entities removed, typographic hyphens made plain, white space collapsed (titles from
+    APIs carry <i>, &amp; ...)."""
+    value = html.unescape(re.sub(r"<[^>]+>", " ", str(text or ""))).translate(HYPHENS)
     return " ".join(value.split())
 
 
 def fold(text: object) -> str:
     """For comparing: accents and case dropped, curly quotes straightened, "and" read as "&"."""
     value = unicodedata.normalize("NFKD", str(text or ""))
-    value = "".join(ch for ch in value if not unicodedata.combining(ch)).lower()
+    value = "".join(ch for ch in value if not unicodedata.combining(ch)).lower().translate(HYPHENS)
     value = value.translate(str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-"}))
     value = re.sub(r"\s+and\s+", " & ", " ".join(value.split()))
     return value.strip()
@@ -179,11 +189,14 @@ def apa_name(name: str) -> str:
     return ", ".join(part for part in (surname, initials, suffix) if part)
 
 
-def _split_authors(value: object) -> list[str]:
+def _split_authors(value: object, separator: str = "") -> list[str]:
+    """Author names from a tool's list. Without a separator: ";" when there is one, else ","
+    (OpenAlex writes "Ann Lee, Bo Kim"). Sources whose names are "Surname, Given" (PubMed Central,
+    NASA NTRS, World Bank) pass ";", so a single "Brophy, J. R." stays one name."""
     if isinstance(value, list):
         return [clean(item) for item in value if clean(item)]
     text = clean(value)
-    separator = ";" if ";" in text else ","
+    separator = separator or (";" if ";" in text else ",")
     return [part.strip() for part in text.split(separator) if part.strip()] if text else []
 
 
@@ -193,7 +206,7 @@ def _split_authors(value: object) -> list[str]:
 class Source:
     """One citable source, filled only from a tool's data."""
 
-    kind: str                 # article, preprint, wikipedia, encyclopedia, dataset, book, news, web
+    kind: str                 # article, preprint, report, wikipedia, encyclopedia, dataset, book, news, web
     title: str
     url: str                  # the DOI link when there is one, else the page's URL
     authors: list[str] = field(default_factory=list)  # display names in order: "Kirsty J. Blackburn"
@@ -205,6 +218,8 @@ class Source:
     volume: str = ""
     issue: str = ""
     pages: str = ""
+    number: str = ""          # a report's number: "Report No. 161009"
+    aliases: list[str] = field(default_factory=list)  # other links to the same work (its PDF or filing)
     about: str = ""           # a short excerpt of the abstract or page text
     cite_name: str = ""       # set by assign_keys: "Blackburn et al."
     cite_year: str = ""       # set by assign_keys: "2022", "2022a" or "n.d."
@@ -225,13 +240,32 @@ def _from_lookup(kind: str, item: dict) -> Source | None:
         return None
     data = item.get("data") if isinstance(item.get("data"), dict) else {}
     about = _excerpt(item.get("text"))
-    if kind == "scholar":
-        authors = _split_authors(data.get("authors"))
+    # The link a page reader may have opened for this record (a report's PDF, a filing, an article):
+    # a page read from it is this source, not a second one.
+    read = str(data.get("read") or "").strip()
+    aliases = [read] if read.lower().startswith("http") and read != url else []
+    if kind in ("scholar", "pmc"):
+        authors = _split_authors(data.get("authors"), ";" if kind == "pmc" else "")
         doi = str(data.get("doi") or "").strip()
         return Source("article", title, doi if doi.lower().startswith("http") else url, authors,
                       int(data.get("author_count") or 0) or len(authors), year=_year(data.get("year")),
                       container=clean(data.get("journal")), volume=clean(data.get("volume")),
                       issue=clean(data.get("issue")), pages=clean(data.get("pages")), about=about)
+    if kind == "ntrs":
+        authors = _split_authors(data.get("authors"), ";")
+        return Source("report", title, url, authors, int(data.get("author_count") or 0) or len(authors),
+                      organization="" if authors else "NASA", year=_year(data.get("year")),
+                      container="NASA Technical Reports Server", aliases=aliases, about=about)
+    if kind == "worldbank_reports":
+        authors = _split_authors(data.get("authors"), ";")
+        number = clean(data.get("report_number"))
+        return Source("report", title, url, authors, len(authors), organization="World Bank",
+                      year=_year(data.get("year")), container="World Bank",
+                      number=f"Report No. {number}" if number else "", aliases=aliases, about=about)
+    if kind == "edgar":
+        company = clean(data.get("company"))
+        return Source("report", title, url, organization=company, year=_year(data.get("year") or data.get("filed")),
+                      container="U.S. Securities and Exchange Commission", aliases=aliases, about=about)
     if kind == "arxiv":
         authors = _split_authors(data.get("authors"))
         return Source("preprint", title, url, authors, len(authors), year=_year(data.get("published")),
@@ -255,7 +289,7 @@ def _from_lookup(kind: str, item: dict) -> Source | None:
         if len(stamp) == 8 and 1 <= int(stamp[4:6]) <= 12:
             date = f"{stamp[:4]}, {MONTHS[int(stamp[4:6]) - 1]} {int(stamp[6:8])}"
         return Source("news", title, url, year=stamp[:4] if len(stamp) >= 4 else "", date=date,
-                      container=site_name(str(data.get("site") or url)), about=about)
+                      container=site_name(str(data.get("site") or url)), aliases=aliases, about=about)
     return Source("web", title, url, container=site_name(url), about=about)
 
 
@@ -297,10 +331,14 @@ def _from_page(page: dict) -> Source | None:
     site = known if known != host_of(url) else (clean(page.get("site")) or known)
     title = _drop_site_suffix(clean(page.get("title")), url, site) or site
     about = _excerpt(page.get("text"))
+    # The link the reader was given, when a redirect changed it: the one a database result lists.
+    given = str(page.get("requested_url") or "").strip()
+    aliases = [given] if given.lower().startswith("http") and given != url else []
     if site == "Wikipedia":
-        return Source("wikipedia", title, url, container="Wikipedia", about=about)
+        return Source("wikipedia", title, url, container="Wikipedia", aliases=aliases, about=about)
     authors = _person_names(page.get("author"))
-    return Source("web", title, url, authors, len(authors), year=_year(page.get("date")), container=site, about=about)
+    return Source("web", title, url, authors, len(authors), year=_year(page.get("date")), container=site,
+                  aliases=aliases, about=about)
 
 
 def _identity(source: Source) -> str:
@@ -378,8 +416,12 @@ def reference(source: Source) -> str:
     """The APA 7 reference entry, from the source's data only."""
     year = source.cite_year or source.year or "n.d."
     when = f"({year}{source.date[4:]})" if source.date and year[:4] == source.date[:4] else f"({year})"
-    title = _sentence(source.title + (" [Data set]" if source.kind == "dataset" else ""))
-    if source.kind == "article" and source.container:
+    title = _sentence(source.title + (" [Data set]" if source.kind == "dataset" else "")
+                      + (f" ({source.number})" if source.number else ""))
+    if source.kind == "report":
+        # APA 7 report: the publisher is left out when it is the author.
+        tail = "" if fold(source.container) in (fold(apa_authors(source)), "") else _sentence(source.container)
+    elif source.kind == "article" and source.container:
         tail = source.container
         if source.volume:
             tail += f", {source.volume}" + (f"({source.issue})" if source.issue else "")
@@ -424,10 +466,18 @@ def collect_sources(results: Iterable[ToolResult]) -> list[Source]:
     unique: list[Source] = []
     seen: dict[str, Source] = {}
     for source in found:
-        keys = [_identity(source), _title_identity(source)]
+        keys = [_identity(source), _title_identity(source), *(plain_url(alias) for alias in source.aliases)]
         known = next((seen[key] for key in keys if key and key in seen), None)
         if known is not None:
-            _merge(known, source)
+            if known.kind == "web" and source.kind != "web":
+                # The page came first; the database record it belongs to has the citation data.
+                record = Source(**{item.name: getattr(source, item.name) for item in fields(Source)})
+                _merge(record, known)
+                for item in fields(Source):
+                    setattr(known, item.name, getattr(record, item.name))
+            else:
+                _merge(known, source)
+            seen.update({key: known for key in keys if key})
             continue
         unique.append(source)
         seen.update({key: source for key in keys if key})

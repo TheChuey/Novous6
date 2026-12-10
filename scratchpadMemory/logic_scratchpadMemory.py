@@ -435,7 +435,8 @@ class SquadScratchpadService:
     # Lead-driven squads add the context each model call received, Lead decisions, task
     # assignments and member results. The coding scratchpad's kinds are unchanged.
     # "check": what a sub-agent's micro agents (or the Lead's micro pairs) concluded about a result.
-    KINDS = CodeScratchpadService.KINDS | {"context", "decision", "task", "result", "check"}
+    # "handoff": the record Novous builds after each task from what really ran (orchestration_engine execution).
+    KINDS = CodeScratchpadService.KINDS | {"context", "decision", "task", "result", "check", "handoff"}
 
     def __init__(self):
         self._lock = threading.RLock()
