@@ -1,7 +1,7 @@
 """Per-model profiles: the context window and tool cap each installed Ollama model runs with.
 
 Suggested values come from the model's size and native context. A saved profile in
-modelProfiles/data/model_profiles.json (edited by hand; Novous5 has no Models page) overrides them.
+modelProfiles/data/model_profiles.json (edited by hand; Novous6 has no Models page) overrides them.
 What Ollama reports about a model is read once per process and cached."""
 
 import json

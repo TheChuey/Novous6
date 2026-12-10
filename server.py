@@ -1,7 +1,8 @@
 """Novous server: mounts every component's router and serves the frontend.
 
 Each backend component is a package with ``interface_<component>.py`` (its doorway: routes and public API),
-``schemas_<component>.py`` and ``logic_<component>.py``; this file imports interfaces only (see ARCHITECTURE.md).
+``schemas_<component>.py`` and ``logic_<component>.py``; this file imports interfaces only
+(see Novous_Software_Architecture.md).
 """
 import os
 from contextlib import asynccontextmanager
@@ -37,7 +38,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Novous AGENT FACTORY", version="4.0.0", lifespan=lifespan)
+app = FastAPI(title="Novous6", version="6.0.0", lifespan=lifespan)
 
 
 def migrate_sandbox_environment():

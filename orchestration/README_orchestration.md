@@ -46,7 +46,7 @@ In a squad, the primary agent is the lead and is not one of the ordered member s
 
 Primary agents can also call `call_subagent` and read results with `read_agent_scratchpad`.
 
-Novous5 has no chat runtime, so agents run only inside squad runs. In `rag-squad` the lead
+Novous6 has no chat runtime, so agents run only inside squad runs. In `rag-squad` the lead
 (`rag-presenter`) answers from the handoff its `rag-retriever` member writes during the run.
 
 ### Sub-Agent YAML Contract

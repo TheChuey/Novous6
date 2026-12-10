@@ -1,6 +1,6 @@
 """Editor doorway: GET /api/file/read (the read-only file viewer) and the workspace file service.
 
-Novous5 has no Editor page; agents' file tools, the code squad and the library use editor_files.
+Novous6 has no Editor page; agents' file tools, the code squad and the library use editor_files.
 
 Public API (for other components):
     router            GET /api/file/read

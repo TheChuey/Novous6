@@ -2,7 +2,8 @@
 
 What real runs of Lead squads and the Manager taught. Each lesson gives what was seen, what it means, and its
 status: **addressed** (with where) or **open** (with the proposed fix). App-wide lessons, and the index of
-every lessons document, are in [../app_documentation/LESSONS_LEARNED.md](../app_documentation/LESSONS_LEARNED.md).
+every lessons document, are in
+[../app_documentation/Novous6_Test_Results_and_Lessons.md](../app_documentation/Novous6_Test_Results_and_Lessons.md).
 
 Add a lesson after any real run that surprised you: give the run (date, request, trace id), the evidence from
 its scratchpad, the lesson, and the status. If it holds beyond orchestration, add it to the app-wide document

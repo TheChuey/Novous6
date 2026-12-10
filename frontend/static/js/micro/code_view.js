@@ -17,7 +17,7 @@ export function openSkillCode(host, skillId, name = '') {
   return openCodeView(host, `Skill: ${name || skillId}`, () => Api.getSkillCode(skillId), detail => detail.note || '');
 }
 
-/** Open a workspace or library file read-only (managed: a File Manager path). Novous5 has no Editor page. */
+/** Open a workspace or library file read-only (managed: a File Manager path). Novous6 has no Editor page. */
 export function openFileView(path, { managed = false } = {}) {
   const read = managed ? Api.readManagedFile(path) : Api.readFile(path);
   return openCodeView(document.body, `File: ${path}`, async () => {

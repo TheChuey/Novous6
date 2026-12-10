@@ -1,7 +1,7 @@
 # core_engine/ — the agent runtime
 
 The agent library, the Think-Act-Observe agent loop, the tool catalog and its built-in tools, the model
-limits and installed-model list, agent scaffolding and system state. Novous5 has no chat: agents run inside
+limits and installed-model list, agent scaffolding and system state. Novous6 has no chat: agents run inside
 squads (`orchestration`).
 
 | File | What it holds |

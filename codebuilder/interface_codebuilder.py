@@ -1,6 +1,6 @@
 """CodeBuilder doorway: the code-running engine's public API. It has no HTTP routes.
 
-Novous5 has no Code Builder page; squads still run code through this component:
+Novous6 has no Code Builder page; squads still run code through this component:
 
 Public API (for other components):
     execute_python_code(req)   run Python in an isolated child process -> CodeExecutionResult

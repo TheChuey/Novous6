@@ -1,5 +1,5 @@
 /**
- * The shell shared by Novous5's two main pages, Orchestrator Manager (/orchestrator-manager) and Squad
+ * The shell shared by Novous6's two main pages, Orchestrator Manager (/orchestrator-manager) and Squad
  * Developer (/squad-developer). Each page's own script calls startPage() with its view. This module wires
  * the header (the two page tabs and the Support menu), shows the support sections (Tools, Inventory, Runs,
  * File Manager, Knowledge, MCP Servers) inside the current page, and reaches the other main page through
@@ -128,7 +128,7 @@ window.addEventListener('novous:navigate', event => {
   if (current) switchTab(event.detail.tab, event.detail.payload);
 });
 
-// Novous5 has no Editor page: a request to open a file shows it read-only.
+// Novous6 has no Editor page: a request to open a file shows it read-only.
 window.addEventListener('novous:open-editor', event => {
   const file = event.detail;
   if (file && typeof file.path === 'string') openFileView(file.path, { managed: file.managedFile === true });

@@ -1,8 +1,27 @@
-# Lessons learned: Novous5
+# Novous6 test results and lessons
 
-What building and really running Novous5 has taught: lessons that hold across the app, plus an index of the
-lessons documents kept by each component. Read it before changing how agents, squads or the Manager work,
-and add to it after any real run that surprised you.
+This log preserves lessons from Novous5 development and records verified Novous6 test runs. Read it before
+changing how agents, squads or the Manager work, and add to it after a test run or real run reveals something
+worth retaining.
+
+## Test results log
+
+Record only tests that were actually run. Include the date, command, outcome, and any relevant failure or
+environment note; keep raw logs and machine-specific secrets out of this file.
+
+Use this format:
+
+```text
+### YYYY-MM-DD — brief scope
+- Command:
+- Result:
+- Notes:
+```
+
+### 2026-12-09 — Novous6 architecture and engine checks
+- Command: `python -m pytest E:\Novous5-misc\tests\test_architecture.py E:\Novous5-misc\tests\test_engine_architecture.py -q`
+- Result: passed, 92 tests.
+- Notes: `python about\about.py` synchronized the Novous6 heading and browser-tab titles.
 
 ## How to add a lesson
 
@@ -114,12 +133,12 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
     - Timing tests (for example `test_timeout_is_clamped`) can fail while a model is running on the same
       machine. Rerun them alone before suspecting a change.
 13. **Repository housekeeping.**
-    - Drive E: does not record file ownership, so git needs
-      `git config --global --add safe.directory E:/Novous5`.
+    - When Git reports dubious ownership for a checkout, add that repository path with
+      `git config --global --add safe.directory <repository-path>`.
     - Files mix CRLF and LF line endings: keep each file's own when editing. Git stores LF
       (`core.autocrlf=true`).
-    - Only the files `.gitignore` allows are on GitHub. `app_documentation/` keeps only its README and the
-      lessons documents in git; the generated snapshots stay local.
+    - Only the files `.gitignore` allows are tracked. `app_documentation/` keeps the AI guide, this log, and
+      the Webpage Developer learnings in git; generated snapshots stay local.
 
 ## Measuring runs
 

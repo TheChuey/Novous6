@@ -1,6 +1,6 @@
 # editor/ — project files
 
-Novous5 has no Editor page. This component keeps the workspace file service that agents' file tools,
+Novous6 has no Editor page. This component keeps the workspace file service that agents' file tools,
 the code squad and the library use, and the read-only file viewer's one route.
 
 | File | What it holds |

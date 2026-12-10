@@ -1,6 +1,6 @@
 # codebuilder/ — the code-running engine
 
-Novous5 has no Code Builder page, terminal or `/api/codebuilder/*` routes. This component keeps the engine
+Novous6 has no Code Builder page, terminal or `/api/codebuilder/*` routes. This component keeps the engine
 that squads run code through: the `run_python_code` tool, the code squad (code-planer, code-builder, tester,
 code-troubleshooter) and skill commands.
 

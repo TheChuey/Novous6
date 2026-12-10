@@ -8,7 +8,7 @@
 | `web_tools.py`, `promoted_tools.py` | Tool plugin modules: the tool catalog loads every `.py` here except the component's own files. `promoted_tools.py` is rewritten when a tested tool is promoted. |
 | `data/` | Tool prompt wording and drafts (data, not code). |
 
-Novous5-v1 (`orchestration_engine` artifacts):
+Novous6 (`orchestration_engine` artifacts; introduced during Novous5-v1 development):
 
 - `read_artifact(artifact_id, offset)` in `logic_tools.py` reads an artifact of the current squad run, 8,000
   characters at a time, and says how to read on. It is not given to any agent by default; a member that has it

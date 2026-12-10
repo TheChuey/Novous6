@@ -63,7 +63,8 @@ read, add notes to, or delete an individual run. An active run cannot be deleted
   stream as a `SCRATCHPAD_ENTRY` event, carrying the entry id, kind, author and version but never its
   text. The viewer then fetches what is new. The hook is `SquadScratchpadService.add_listener`.
 - **Kinds:** Lead runs post four squad-only kinds: `context` (what a model call was given, as JSON),
-  `decision`, `task` and `result`. Novous5-v1 adds `handoff`: after each task, the record Novous builds from
+  `decision`, `task` and `result`. Novous6 includes `handoff` (introduced during Novous5-v1 development):
+  after each task, the record Novous builds from
   what ran (`orchestration_engine` execution), posted by `orchestrator` as JSON.
 - **The view:** the dialog's **Context window** view groups the entries by model call. It follows a
   running run live (**Live** badge, **Follow newest call**) and opens automatically when a Lead run

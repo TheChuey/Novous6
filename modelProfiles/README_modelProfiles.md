@@ -5,7 +5,7 @@ and a **tool limit** (`max_tools`). Suggested values follow the model's size (fr
 Ollama's parameter size) and are capped at the model's native context. A saved profile
 overrides them.
 
-Novous5 has no Models page: edit saved profiles by hand in
+Novous6 has no Models page: edit saved profiles by hand in
 `modelProfiles/data/model_profiles.json` (gitignored), one entry per model:
 
 ```json

@@ -1,6 +1,6 @@
-Date: 2026-10-28
-Name: Novous5 Application Refactor
-Filename: NOVOUS_APP_SNAPSHOT_20261028_new.md
+Date: 2026-12-09
+Name: Novous6
+Filename: about.md
 
 
 
@@ -11,16 +11,16 @@ by Jesus Rodriguez
 various AI Tools 
 
 ## Name
-Name of the Application: Novous5
+Name of the Application: Novous6
 
 ## Browser Tab
-New Code Novous5 V1
+Novous6 Squads
 
 ## Version 
-Refactor Novous5 V1
+6.0.0
 
 ## header
-Novous5
+Novous6
 
 ## Description 
-Self-contained reference for an AI agent. Captures Novous5 app purpose, architecture, file structure, and complete source code. Designed for grounding/understanding without repo access.
+Local-first workspace for building and running AI agent squads. Includes squad orchestration and development, tools, skills, knowledge retrieval, scratchpad memory, and run inspection. See the repository's AI application guide and software architecture document for usage and implementation details.

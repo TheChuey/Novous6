@@ -1,14 +1,16 @@
-# Novous5 architecture: components and interfaces
+# Novous6 software architecture: components and interfaces
 
-Novous5 is NovousV3 cut down to the squad pipeline and the sections that support it. Its two main pages are
-Orchestrator Manager (one Manager agent organizing the squads) and Squad Developer (builds Leads and squads); Tools,
+Novous6 is the current product name for the Novous5-v1 codebase. Its two main pages are Orchestrator
+Manager (one Manager agent organizing the squads) and Squad Developer (builds Leads and squads); Tools,
 Inventory, Runs, File Manager, Knowledge and MCP Servers open from their Support menu. Its backend is
-reorganized so that every component follows one pattern, and components talk to each other only through
-their interfaces. `test_architecture.py` (in `Novous5-misc/tests`) checks these rules on every test run. The server has 173 HTTP
-routes counted as `len(app.routes)` (Novous5 had 162, NovousV3 225); see "What Novous5 removed" below.
+organized so that every component follows one pattern, and components talk to each other only through
+their interfaces. `test_architecture.py` (in `Novous5-misc/tests`) checks these rules on every test run.
+The current server has 173 HTTP routes counted as `len(app.routes)` (the Novous5 baseline had 162,
+NovousV3 had 225); see "What Novous5 removed" for that historical comparison.
 
-Novous5-v1 adds the **Orchestration Engine** (`orchestration_engine/`): six capabilities with a pattern of their
-own, checked by `test_engine_architecture.py`. See "Orchestration Engine" below.
+Novous6 includes the **Orchestration Engine** (`orchestration_engine/`), introduced during Novous5-v1
+development: six capabilities with a pattern of their own, checked by `test_engine_architecture.py`. See
+"Orchestration Engine" below.
 
 ## The rules
 
@@ -23,6 +25,9 @@ own, checked by `test_engine_architecture.py`. See "Orchestration Engine" below.
    | `logic_<topic>.py` | Optional, at most two: a separate part with its own rules (e.g. `squads/logic_prompt_starter.py`, the builder's Prompt Starter). |
    | `README_<component>.md` | What the files hold and what the interface offers. |
    | `__init__.py` | A docstring only. It imports nothing, so loading one module never loads the whole component. |
+
+   The logic module owns both implementation classes and their module-level service objects; the component
+   pattern does not use a separate object-creation module.
 
 3. **Components talk through interfaces.** Code in one component imports another component only as
    `from <other>.interface_<other> import ...` (or `from <other> import interface_<other> as <name>`), never
@@ -101,9 +106,9 @@ Two lookups happen at call time on purpose:
 
 ## Orchestration Engine
 
-`orchestration_engine/` (Novous5-v1) is where orchestration is being rebuilt, one capability at a time. Each
-capability owns one job and can be read, tested and replaced on its own. Phase 1 built three of them; the other
-three are empty skeletons that mark where later phases go.
+`orchestration_engine/` is where orchestration is being rebuilt, one capability at a time. Each capability
+owns one job and can be read, tested and replaced on its own. The first three capabilities were built during
+Novous5-v1 development; the other three are skeletons marking later phases.
 
 ```
 orchestration_engine/
@@ -143,8 +148,8 @@ orchestration_engine/
 | Scratchpad | `scratchpadMemory/` (four stores; agent tools in `tools/logic_tools.py`) | Skeleton; the squad scratchpad gains the `handoff` kind | Phase 3: move in, keep the data format, make the handoff record the shared contract |
 | Router | `novous_steps` (`StepInput`/`StepOutput`, `ToolSpec`, `check_tool_call`), Lead `validate_decision` / `allowed_next`, `squads` `validate_pipeline` | Skeleton | Phase 4: interface and schema contracts |
 
-**Why the Lead code has not moved yet:** the shared tests (`E:/Novous5-misc/tests`) serve E:/Novous5 and
-Novous5-v1 and reach into `orchestration.logic_orchestration` in 18 files. Moving it needs compatibility
+**Why the Lead code has not moved yet:** the shared tests (`E:/Novous5-misc/tests`) serve the Novous5
+baseline and Novous6 and reach into `orchestration.logic_orchestration` in 18 files. Moving it needs compatibility
 re-exports and tests that pass on both apps.
 
 ## What Novous5 removed

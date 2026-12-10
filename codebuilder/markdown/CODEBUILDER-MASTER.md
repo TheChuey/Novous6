@@ -3,7 +3,7 @@
 ## Overview
 
 CodeBuilder is the isolated Python code-running engine that Novous squads use. Agents reach it through
-tools registered in the core tool catalog. Novous5 has no Code Builder page, terminal or editor
+tools registered in the core tool catalog. Novous6 has no Code Builder page, terminal or editor
 integration.
 
 ---
