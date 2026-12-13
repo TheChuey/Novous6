@@ -18,7 +18,7 @@ from pydantic import ValidationError
 import orchestration.logic_orchestration as orchestration
 from novous_steps import interface_novous_steps as novous_steps
 from novous_steps.interface_novous_steps import ToolResult
-from orchestration import logic_research_flow as flow
+from orchestration import logic_topic_plan as flow
 from orchestration.logic_orchestration import LeadPattern, MemberBlocked, _LeadState
 from squads.logic_squad_folders import normalize_pipeline, validate_pipeline
 from squads.schemas_squads import PipelineDraft
@@ -197,14 +197,14 @@ def test_a_plain_request_becomes_subtopic_s0():
 
 def test_the_lead_sees_the_plan_review_and_one_row_per_subtopic():
     plan, progress = _plan(), {}
-    text = flow.lead_section(plan, "Topic Explorer run tr_x", progress, [], 4, ROLES)
+    text = flow.research_lead_section(plan, "Topic Explorer run tr_x", progress, [], 4, ROLES)
     assert text.startswith("PLAN REVIEW (built in code from Topic Explorer run tr_x;")
     assert "2 subtopics, 4 planned calls, 2 suggested URLs (1 content pages, 1 start or search pages)" in text
     assert f'next: {WEB}: "Research S1.1 on the web."' in text and "(S1.1 first)" in text
     progress.update({"S1.1": flow.Subtopic(), "S1.2": flow.Subtopic()})
     for sid in ("S1.1", "S1.2"):
         progress[sid].tries = {flow.WEB: 2, flow.PDF: 2, flow.NOTES: 0}
-    text = flow.lead_section(plan, "Topic Explorer run tr_x", progress, [], 4, ROLES)
+    text = flow.research_lead_section(plan, "Topic Explorer run tr_x", progress, [], 4, ROLES)
     assert "Every subtopic is done or a gap: finish now" in text
 
 

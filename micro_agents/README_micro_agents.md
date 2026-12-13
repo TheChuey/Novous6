@@ -128,6 +128,11 @@ are that squad's job. The Skill Software Squad has four: `project-tester`, `depe
   {"writer": ["fact-checker", "tool-call-tester"], "lead-id": [["fact-checker", "editor"]]}
   ```
   A sub-agent can have up to 4 micro agents, and the Lead up to 3 pairs.
+- **`pipeline.report_micro`** (research squads, `squads/README_squads.md`): an `editor` that Novous runs at the
+  finish, once per subtopic, with that subtopic's accepted notes as the work and their quotes as the evidence
+  (`LeadPattern._research_finish`). Its text is used only when it passed and kept every note's URL; otherwise
+  the report shows the notes themselves. The Research Squad's is `research-report-writer`
+  (`library/squads/research-squad/micro/`).
 - **Run time:** `LeadPattern._run_micro_agents`. Each result is posted to the squad notepad as kind `check`.
 - **Skill commands:** `_RunMicroHost.run_skill` runs them through `SkillsHost.run_for_micro`, in the run's
   folder, and records each call as tool evidence by `micro:<id>`. The Lead sees them under the member's skill

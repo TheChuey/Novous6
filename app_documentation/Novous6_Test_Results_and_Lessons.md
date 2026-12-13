@@ -18,6 +18,26 @@ Use this format:
 - Notes:
 ```
 
+### 2026-12-12 — Research Squad redesign (phases 1 to 4)
+- Command: `python -m pytest tests -q -p no:cacheprovider`
+- Result: 162 passed, 2 failed. The 2 failures predate this work: `tests/test_topic_explorer.py`'s
+  `test_no_member_can_search_or_read_pages` (Topic Explorer's members now have `ask_micro_agent`) and
+  `test_lead_finishes_as_soon_as_the_plan_is_built` (the Lead prompt's wording changed). New tests:
+  `tests/test_research_pipeline.py` (23) and `tests/test_research_flow.py` (22, one of them a whole run from plan
+  to report against a fake site).
+- Command: `python -m pytest tests E:/Novous5-misc/tests -q -p no:cacheprovider`
+- Result, first run: 1032 passed, 12 failed, 1 skipped. Five failures came from this work, all against the
+  architecture rules, and were fixed:
+  - orchestration had a third `logic_<topic>.py` and an eighth file, so `logic_research_flow.py` was merged into
+    `logic_topic_plan.py`;
+  - `tools/research_checks.py` was not listed as a tool plugin;
+  - two tests count or list the built-in tools, and these now include the 8 new ones.
+- Result, after the fixes: 1037 passed, 7 failed, 1 skipped. The failures are the 2 Topic Explorer ones above and
+  the known ones (lesson 12): the load-sensitive Manager test, which passes alone; the skills library list;
+  `html-components`; `test_closing_the_stream_kills_the_process`; and the timing test `test_timeout_is_clamped`,
+  which passed in a smaller run.
+- Notes: offline only. The rebuilt squad has not run live.
+
 ### 2026-12-10 — Research Squad receives the TOPIC PLAN (phase 2)
 - Command: `python -m pytest tests -q`
 - Result: 120 passed. That includes 23 new tests in `tests/test_topic_plan_input.py` and the updated routing
@@ -346,6 +366,9 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       existing limits. These checks occur after each agent turn, not each tool call. They do not prove a URL
       is open, assess every claim, or enforce final-report fidelity. Focused automated
       tests pass; the updated squad has not yet completed a validated live research run.
+    - **Update 2026-12-12:** the rebuilt Research Squad checks its members' lines in code. A check tool accepts
+      a URL, title, page number or quote only when it is in a tool result of the same task, and the report is
+      assembled from accepted notes only (lesson 32). Not yet confirmed live.
 
 22. **Search failure, lack of relevant evidence, and checker failure are different problems.**
     - **Seen in:** run `tr_f6b2eb41ed15479db74df1db63ad27b0` made one search, received broad Wikipedia
@@ -365,6 +388,11 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       budget exhaustion, or checker failure does not activate this path. Failed task outputs are not
       promoted to verified results. The checker false negative remains unresolved and can still block a
       useful result; this change has not yet been validated in a full live squad run.
+    - **Update 2026-12-12:** in the rebuilt squad, Novous runs the planned searches itself and records each
+      call's outcome: links, empty, an error, or Wikipedia fallback results it dropped. The automatic
+      rephrasing retry is off, and a subtopic that found nothing gets one task in which the Web Researcher
+      searches its own way. The micro checkers whose false negatives blocked useful results were retired
+      (lesson 32). Not yet confirmed live.
 
 23. **A rephrasing helper needs explicit inputs and cannot assume intent is preserved.**
     - **Seen in:** run `tr_73b12edc08f7479394d83ec9a8ba833c` retrieved five pages but failed on the
@@ -383,6 +411,9 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       and consulting intent; five skill cases and the focused micro-agent tests passed. The command does
       not enforce strategy semantics or guarantee that the selected anchor captures the full topic, and
       it does not search or verify sources. The strict search-checker false negative remains unresolved.
+    - **Update 2026-12-12:** the rephraser was retired with the old Research Squad members
+      (`library/squads/research-squad/_retired/micro/`). The Web Researcher's own retry replaces it
+      (lesson 32).
 
 24. **A rephrased query is not itself a search or a source.**
     - **Seen in:** a connected test using the local model generated `AI agent advisory services` and
@@ -408,6 +439,10 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       no-usable-sources classification even when results were not read. A future fix should validate
       blocked replies and page-reading evidence, and prevent the final report from asserting checks that
       never happened. The run confirms retry handoff, not successful research or reliable source assessment.
+    - **Status:** addressed offline 2026-12-12, not yet confirmed live. The rebuilt members have no BLOCKED
+      ending, and a task counts only when its check tool accepted its lines. The report's COVERAGE is built in
+      code from what was run and accepted, so a claim in the Lead's abstract can be checked against it
+      (lesson 32).
 
 26. **A planning squad must not search: keep each squad to its purpose.**
     - **Seen in:** Topic Explorer's first build (2026-12-10) had a source scout and a link checker that ran
@@ -507,3 +542,25 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       - a lower `topic_plan_calls`, so each task carries one subtopic;
       - a stronger model for discovery;
       - lesson 30's whole-plan rules, so plans choose sources that have content.
+    - **Status 2026-12-12:** the user chose the first option, and it is built and tested offline, not yet
+      confirmed live. Novous runs each subtopic's planned calls before the Web Researcher's turn, and members
+      check their own lines with check tools instead of micro checkers (lesson 32).
+
+32. **Give a small model one job per task, and let code do the mechanical steps.**
+    - **Seen in:** the 24 discovery tasks of the first Research Squad runs with a TOPIC PLAN (2026-12-10 and
+      2026-12-11; `RESEARCH_SQUAD_DISCOVERY_REDESIGN_PREP.md`, section 2). Discovery had nine jobs in one turn,
+      among them running a list of exact calls, telling search outcomes apart, reading pages, judging
+      relevance and writing checked lines. In 22 of the 24 tasks it wrote BLOCKED before calling any tool. The
+      one task that started by searching ran all 9 of its calls. It did the judgement job, relevance, well.
+    - **Lesson:**
+      - When a small model fails a job that code can do, such as running a fixed list of calls, let code do
+        it and give the model the results (lesson 27).
+      - Split what is left into one job per member and per task: one subtopic, one kind of source.
+      - Make a member's result fixed lines that a check tool can accept, and count the task only when the check
+        accepted them, rather than asking a model whether the work is done.
+      - Don't offer a way out such as a BLOCKED ending. The check's problems tell the member what to fix.
+    - **Status:** addressed offline 2026-12-12, not yet confirmed live. The Research Squad was rebuilt
+      (application guide, "Research Squad"; `RESEARCH_SQUAD_REDESIGN_PLAN.md`). Novous runs each subtopic's
+      planned calls; the Web Researcher, PDF Reader and Evidence Summarizer each check their own lines with a
+      check tool; the Lead writes only an abstract of what failed; and a Report Writer micro agent writes the
+      report from accepted notes. Tests: `tests/test_research_flow.py` and `tests/test_research_pipeline.py`.

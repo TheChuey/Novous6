@@ -1,5 +1,11 @@
 # Preparation: plan to update the Research Squad (discovery redesign)
 
+> **Superseded 2026-12-12.** This was the groundwork. The approved and built design is
+> `app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md` (with the same text in the plans folder), and the
+> application guide's "Research Squad" section describes the squad as it is now. Section 6's "proposed
+> redesign" became that plan's design: Novous runs the plan's calls, and three members each do one job
+> (Web Researcher, PDF Reader, Evidence Summarizer). The text below is kept as the record of why.
+
 Saved 2026-12-11 from the conversation that built phase 2: the Research Squad takes Topic Explorer's TOPIC PLAN.
 This file is input for writing the plan. It is **not** an approved plan, and nothing here has been built.
 There are two identical copies:

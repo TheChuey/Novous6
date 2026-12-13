@@ -102,7 +102,7 @@ export function draftFromDetail(detail) {
     member.timeout_s = settings.get(member.agent_id)?.timeout_s ?? null;
     member.search_retry_micro = settings.get(member.agent_id)?.search_retry_micro ?? null;
     member.topic_plan_calls = settings.get(member.agent_id)?.topic_plan_calls ?? null;
-    // The Research Squad's flow (orchestration/logic_research_flow.py): set in squad.json, kept on save.
+    // The Research Squad's flow (the research flow in orchestration/logic_topic_plan.py): set in squad.json, kept on save.
     member.research_role = settings.get(member.agent_id)?.research_role ?? null;
     member.max_pdfs_per_subtopic = settings.get(member.agent_id)?.max_pdfs_per_subtopic ?? null;
   });

@@ -11,6 +11,8 @@ server.py
   └── interface_orchestration.py        /api/orchestration/* (squads, runs, SSE stream, the Manager)
         ├── logic_manager.py              the Manager: its definition (library/manager/) and ManagerPattern
         │                                 (see MANAGER_ORCHESTRATION.md)
+        ├── logic_topic_plan.py           Topic Explorer's TOPIC PLAN for the squad that searches, and the
+        │                                 Research Squad's flow (Novous runs the plan's calls, the report)
         └── logic_orchestration.py
               ├── PipelineRegistry       code-squad -> CodeSquadPipeline; other squads -> ordered workflow
               ├── OrchestrationRunService  serialized background runs

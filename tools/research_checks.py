@@ -18,7 +18,7 @@ page and quote a member reports must be in a tool result:
 
 "This task" starts at the task brief Novous records when it hands the member a task: a tool result named
 research_task_brief whose content is JSON {topic, subtopic, phrase, reading?, role, urls: [{url, label}],
-pdfs: [{url, found_on}], never_use: [domain]} (orchestration/logic_research_flow.brief). Without one, all of
+pdfs: [{url, found_on}], never_use: [domain]} (orchestration/logic_topic_plan.brief). Without one, all of
 the member's tool results count.
 
 The checks are plain functions over a list of tool results (check_web_lines, check_pdf_lines,

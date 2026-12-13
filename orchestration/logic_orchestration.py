@@ -51,7 +51,6 @@ from micro_agents import interface_micro_agents as micro_agents
 from squad_skills import interface_squad_skills as squad_skills
 from modelProfiles.interface_modelProfiles import model_profiles
 from core_engine.interface_core_engine import AgentProfile
-from orchestration import logic_research_flow as research_flow
 from orchestration import logic_topic_plan as topic_plans
 from orchestration.schemas_orchestration import (
     CodeSquadRunContext,
@@ -3835,13 +3834,14 @@ class _LeadState:
         self.topic_plan_source = ""
         self.topic_plan_problem = ""
         self.merged_inputs: dict[str, str] = {}  # "T1,T2" -> artifact id of those results joined
-        # The Research Squad's flow (logic_research_flow): the members with a research_role, each subtopic's
-        # progress, the PDF Reader's cap, the Lead's Report Writer (pipeline report_micro), what each research
-        # task was given ({task id: {brief, outcomes, note}}) and the report built at the finish.
-        self.research_roles = research_flow.roles_of(self.nodes)
-        self.research_progress: dict[str, research_flow.Subtopic] = {}
-        self.pdf_cap = research_flow.pdf_cap(self.nodes, self.research_roles)
-        self.report_micro = str(pipeline.get(research_flow.REPORT_KEY) or "")
+        # The Research Squad's flow (the research flow in logic_topic_plan): the members with a research_role,
+        # each subtopic's progress, the PDF Reader's cap, the Lead's Report Writer (pipeline report_micro),
+        # what each research task was given ({task id: {brief, outcomes, note}}) and the report built at the
+        # finish.
+        self.research_roles = topic_plans.roles_of(self.nodes)
+        self.research_progress: dict[str, topic_plans.Subtopic] = {}
+        self.pdf_cap = topic_plans.pdf_cap(self.nodes, self.research_roles)
+        self.report_micro = str(pipeline.get(topic_plans.REPORT_KEY) or "")
         self.research_tasks: dict[str, dict[str, Any]] = {}
         self.research_report = ""
 
@@ -3982,7 +3982,7 @@ class LeadPattern(BasePattern):
         }
         work = self.last_work(state) if state else None
         if state is not None and getattr(state, "research_report", ""):
-            # The Research Squad's deliverable is the report Novous assembled at the finish (logic_research_flow).
+            # The Research Squad's deliverable is the report Novous assembled at the finish (research flow).
             payload["last_work"] = {"task_id": "report", "agent": state.report_micro or state.lead,
                                     "text": _lead_cap(state.research_report, LEAD_CAPS["last_work"])}
             if state.output_artifacts.get("report"):
@@ -4634,7 +4634,7 @@ class LeadPattern(BasePattern):
                 return None, error
             entries = (squad_scratchpad.get(run.trace_id, author=agent) or {}).get("entries", [])
             return next((entry["content"] for entry in entries if entry["title"] == "result"), "Done."), None
-        if self.research_on(state) and research_flow.role_of(state.research_roles, agent):
+        if self.research_on(state) and topic_plans.role_of(state.research_roles, agent):
             try:
                 self._research_start(state, task)
             except Exception as exc:  # the task fails with the reason; the run goes on
@@ -5073,8 +5073,8 @@ class LeadPattern(BasePattern):
         plan, source, problem = topic_plans.resolve(run.request.user_query, run.request.parameters,
                                                     LeadPattern.from_manager(state))
         if plan is None and not problem and getattr(state, "research_roles", None):
-            # The Research Squad researches a plain request too, as one subtopic: S0 (logic_research_flow).
-            plan, source = research_flow.request_plan(state.objective), research_flow.REQUEST_SOURCE
+            # The Research Squad researches a plain request too, as one subtopic: S0 (research flow).
+            plan, source = topic_plans.request_plan(state.objective), topic_plans.REQUEST_SOURCE
         state.topic_plan, state.topic_plan_source, state.topic_plan_problem = plan, source, problem
         if plan is not None and getattr(state, "research_roles", None):
             text = (f"Research plan from {source}: \"{plan['topic']}\", {len(plan['subtopics'])} subtopic"
@@ -5104,7 +5104,7 @@ class LeadPattern(BasePattern):
     @staticmethod
     def topic_plan_lead_section(state: _LeadState) -> str:
         if LeadPattern.research_on(state):
-            return research_flow.lead_section(state.topic_plan, state.topic_plan_source, state.research_progress,
+            return topic_plans.research_lead_section(state.topic_plan, state.topic_plan_source, state.research_progress,
                                               list(tool_results(state.run.trace_id)), state.pdf_cap, state.research_roles)
         if getattr(state, "topic_plan", None):
             member = state.topic_plan_member
@@ -5129,7 +5129,7 @@ class LeadPattern(BasePattern):
         task["topic_subtopics"] = picked
         return topic_plans.member_section(plan, picked, why, cover, state.topic_plan_source)
 
-    # --- The Research Squad's flow (logic_research_flow): one subtopic per task, Novous runs the plan ----
+    # --- The Research Squad's flow (logic_topic_plan): one subtopic per task, Novous runs the plan ----------
 
     @staticmethod
     def research_on(state: _LeadState) -> bool:
@@ -5164,19 +5164,19 @@ class LeadPattern(BasePattern):
         (recorded first: "this task" starts there), and on the Web Researcher's first task for a subtopic, the
         plan's exact calls, run by Novous at the same time."""
         run, agent = state.run, task["agent"]
-        role = research_flow.role_of(state.research_roles, agent)
+        role = topic_plans.role_of(state.research_roles, agent)
         results = list(tool_results(run.trace_id))
-        sid, note = research_flow.task_subtopic(state.topic_plan, task["task"], role, state.research_progress,
+        sid, note = topic_plans.task_subtopic(state.topic_plan, task["task"], role, state.research_progress,
                                                 results, state.pdf_cap, state.research_roles)
         task["research_subtopic"], task["research_role"] = sid, role
-        brief = research_flow.brief(state.topic_plan, sid, role, state.research_progress, results, state.pdf_cap)
-        record_live_tool_result(run.trace_id, agent, research_flow.BRIEF_TOOL, {"task_id": task["id"], "subtopic": sid},
+        brief = topic_plans.brief(state.topic_plan, sid, role, state.research_progress, results, state.pdf_cap)
+        record_live_tool_result(run.trace_id, agent, topic_plans.BRIEF_TOOL, {"task_id": task["id"], "subtopic": sid},
                                 json.dumps(brief, ensure_ascii=False))
         outcomes = None
-        if role == research_flow.WEB and not (state.research_progress.get(sid) or research_flow.Subtopic()).searched:
-            outcomes = research_flow.run_calls(state.topic_plan, sid, self.research_call(state, agent, task["id"]),
+        if role == topic_plans.WEB and not (state.research_progress.get(sid) or topic_plans.Subtopic()).searched:
+            outcomes = topic_plans.run_calls(state.topic_plan, sid, self.research_call(state, agent, task["id"]),
                                                state.research_progress)
-            text = research_flow.calls_summary(sid, outcomes, state.research_progress[sid])
+            text = topic_plans.calls_summary(sid, outcomes, state.research_progress[sid])
             squad_scratchpad.post(run.trace_id, "orchestrator", "note", f"{task['id']} plan calls for {sid}", text)
             run.add_step("orchestrator", "PLAN_CALLS", "SUCCESS", f"{task['id']}: {text.splitlines()[0]}")
         state.research_tasks[task["id"]] = {"brief": brief, "outcomes": outcomes, "note": note}
@@ -5189,13 +5189,13 @@ class LeadPattern(BasePattern):
             return None
         plan, sid, role = state.topic_plan, task["research_subtopic"], task["research_role"]
         source, note, results = state.topic_plan_source, given["note"], list(tool_results(state.run.trace_id))
-        if role == research_flow.WEB:
-            text = research_flow.web_section(plan, sid, state.research_progress, given["outcomes"], source, note,
+        if role == topic_plans.WEB:
+            text = topic_plans.web_section(plan, sid, state.research_progress, given["outcomes"], source, note,
                                              given["brief"]["urls"])
-        elif role == research_flow.PDF:
-            text = research_flow.pdf_section(plan, sid, state.research_progress, results, state.pdf_cap, source, note)
+        elif role == topic_plans.PDF:
+            text = topic_plans.pdf_section(plan, sid, state.research_progress, results, state.pdf_cap, source, note)
         else:
-            text = research_flow.notes_section(plan, sid, results, source, note)
+            text = topic_plans.notes_section(plan, sid, results, source, note)
         return f"Your subtopic ({sid}) and what Novous found for it:", text
 
     @staticmethod
@@ -5204,12 +5204,12 @@ class LeadPattern(BasePattern):
         """After a research member's task: it counts only when its check tool accepted lines for its subtopic in
         this task (decided in code, lesson 27); the subtopic's progress records the try either way."""
         role, sid = task["research_role"], task["research_subtopic"]
-        accepted = research_flow.accepted_in(evidence, role, sid)
+        accepted = topic_plans.accepted_in(evidence, role, sid)
         if error is None and not accepted:
-            error = RuntimeError(research_flow.not_accepted(evidence, role, sid, task["agent"]))
+            error = RuntimeError(topic_plans.not_accepted(evidence, role, sid, task["agent"]))
         elif accepted and isinstance(error, (MemberBlocked, MemberOutOfRounds)):
             error = None  # its lines were accepted: that is the task's result, whatever the reply said after
-        research_flow.task_done(state.research_progress, sid, role, error is not None, str(error or ""))
+        topic_plans.task_done(state.research_progress, sid, role, error is not None, str(error or ""))
         return error
 
     def _research_finish(self, state: _LeadState) -> str:
@@ -5220,10 +5220,10 @@ class LeadPattern(BasePattern):
         results = list(tool_results(run.trace_id))
         failures = [f"{task['id']} {task['agent']} ({task['status']}): {_one_line(task.get('error'), 300)}"
                     for task in state.tasks if task["status"] != "done" and task.get("error")]
-        sections = research_flow.abstract_sections(state.topic_plan, state.topic_plan_source, state.research_progress,
+        sections = topic_plans.abstract_sections(state.topic_plan, state.topic_plan_source, state.research_progress,
                                                    results, state.pdf_cap, state.research_roles, failures)
         sections = [("Outcome", state.outcome), *sections]
-        system = f"{state.lead_prompt}\n\n{research_flow.ABSTRACT_PROTOCOL.format(outcome=state.outcome)}"
+        system = f"{state.lead_prompt}\n\n{topic_plans.ABSTRACT_PROTOCOL.format(outcome=state.outcome)}"
         self._post_context(state, agent=state.lead, title=f"C{state.cycle} abstract context", task_id="",
                            system=system, sections=sections, model=state.lead_model,
                            num_ctx=state.lead_num_ctx, track_changes=False, tools=0)
@@ -5238,7 +5238,7 @@ class LeadPattern(BasePattern):
             abstract = f"(The Lead did not write the abstract within {timeout:.0f} s; COVERAGE below shows what was done.)"
             run.add_step(state.lead, "CONSOLIDATION", "TIMED_OUT", "Abstract timed out", error_reason=str(exc))
         written, problems = self._report_sections(state, results)
-        report = research_flow.report(state.topic_plan, state.topic_plan_source, state.research_progress, results,
+        report = topic_plans.report(state.topic_plan, state.topic_plan_source, state.research_progress, results,
                                       state.pdf_cap, state.research_roles, abstract or "(none)", written, problems)
         state.research_report = report
         stored = store_artifact(report, run_id=run.trace_id, kind="report", title="Research report",
@@ -5256,7 +5256,7 @@ class LeadPattern(BasePattern):
         not used (the report then shows the notes themselves). Python refused any link or number the notes lack,
         and a section that drops a note's URL is not used."""
         run, plan = state.run, state.topic_plan
-        notes = research_flow.accepted_notes(results)
+        notes = topic_plans.accepted_notes(results)
         wanted = [sub for sub in plan["subtopics"] if (notes.get(sub["id"]) or {}).get("notes")]
         if not wanted:
             return {}, []
@@ -5271,15 +5271,15 @@ class LeadPattern(BasePattern):
         host = micro_host.for_run(run.trace_id, state.report_micro, [])
         for sub in wanted:
             sid, accepted = sub["id"], notes[sub["id"]]
-            label, text, evidence = research_flow.writer_item(plan, sid, accepted)
-            task = research_flow.WRITER_TASK.format(phrase=sub["phrase"])
+            label, text, evidence = topic_plans.writer_item(plan, sid, accepted)
+            task = topic_plans.WRITER_TASK.format(phrase=sub["phrase"])
             try:
                 result = micro_agents.run_micro(definition, [micro_agents.MicroItem(label, text, evidence)], host, task=task)
             except Exception as exc:
                 problems.append(f"{sid}: the Report Writer failed ({type(exc).__name__}: {exc}).")
                 continue
             out = result.text if result.status == micro_agents.PASS else None
-            if research_flow.writer_text_ok(out, accepted):
+            if topic_plans.writer_text_ok(out, accepted):
                 written[sid] = str(out).strip()
                 status = "used"
             else:

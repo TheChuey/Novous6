@@ -155,6 +155,9 @@ Runs already load prompts from this folder first, through `squad_library_folder`
   - `lead` is refused for registry-only squads, because a Lead squad's pipeline lives in its folder.
 - **Node fields:** `agent` (required), `max_calls` and `timeout_s` (optional; see section 7.2 for
   defaults).
+  A squad may also set `topic_plan_calls`, `search_retry_micro`, `research_role` and
+  `max_pdfs_per_subtopic` on a node, and `report_micro` on the pipeline: see
+  [../squads/README_squads.md](../squads/README_squads.md), "Research Squad example".
 - **`limits`** overrides the run defaults in section 7.2.
 - **`layout`** stores canvas positions for the builder. Runs ignore it.
 - **A squad without a pipeline** gets a linear one derived from `members`:

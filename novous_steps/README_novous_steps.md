@@ -54,6 +54,15 @@ To try the bridge, send a request to `POST /api/orchestration/micro/tool-check` 
 
 Later, the micro agents component will pass its own policy for each micro agent or script.
 
+## Other users of the checks
+
+- **Micro agents:** a checker's quotes go through `check_claims`, and an editor's text through `new_facts`, which
+  refuses links and numbers that the original and its evidence lack.
+- **The Research Squad's check tools** (`tools/research_checks.py`) compare titles and quotes with
+  `normalise` and refuse numbers in a note that its source lacks with `new_facts`.
+- **The Research Squad's report:** its Report Writer is the editor named by the pipeline's `report_micro`, so
+  `new_facts` keeps it from adding a link or number that the subtopic's notes lack.
+
 ## The rule: standalone
 
 Modules here import only the Python standard library and each other, never Novous code. `Novous5-misc/tests/test_novous_steps.py` checks the whole package. This means the package, the squad folders and a small host can later be copied out as a standalone system.
@@ -78,5 +87,6 @@ The builder's **View Python code** button shows the step's module and every pack
 
 - `Novous5-misc/tests/test_novous_steps.py`: the citation steps and the standalone rule.
 - `Novous5-misc/tests/test_novous_steps_bridge.py`: the docstring reader, the checks, the bridge, the policy and the route.
+- `tests/test_research_pipeline.py`: the Research Squad's check tools, including quotes and numbers.
 - `tests/test_topic_explorer.py`: Build topic plan (the plan from accepted results only, the exact calls, the suggested
   URLs, the rework message, the brief and the head's size), with Topic Explorer's tools, checker and graph.

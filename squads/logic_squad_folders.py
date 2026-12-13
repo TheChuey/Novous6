@@ -31,7 +31,7 @@ NODE_LIMITS = {"max_calls": (1, 20), "timeout_s": (10, 3600)}
 # The node that receives Topic Explorer's TOPIC PLAN (orchestration/logic_topic_plan.py) and how many of
 # its exact calls one task of that member can run. At most one node; never a Novous step.
 TOPIC_PLAN_KEY, TOPIC_PLAN_CALLS = "topic_plan_calls", (1, 40)
-# The Research Squad's flow (orchestration/logic_research_flow.py): each research member's role (at most one
+# The Research Squad's flow (the research flow in orchestration/logic_topic_plan.py): each research member's role (at most one
 # node per role; the web role is the node with topic_plan_calls), the PDF Reader's cap of PDFs per subtopic,
 # and the pipeline's report_micro, the Lead's micro agent that writes the report.
 RESEARCH_ROLE_KEY, RESEARCH_ROLES = "research_role", ("web", "pdf", "notes")

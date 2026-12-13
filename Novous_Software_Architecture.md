@@ -34,8 +34,9 @@ development: six capabilities with a pattern of their own, checked by `test_engi
    its `logic_` or `schemas_` modules. Inside a component, the interface imports its own logic and schemas.
 4. **Plugin and data folders are allowed** and do not count as component files:
    `novous_steps/steps/` (one module per pipeline step), `micro_agents/micro_tools/` (one module per micro-tool
-   category), `squad_skills/scripts/` (windows run as separate processes), `tools/web_tools.py` and
-   `tools/promoted_tools.py` (tool plugins the tool catalog loads by file), `codebuilder/markdown/`,
+   category), `squad_skills/scripts/` (windows run as separate processes), `tools/web_tools.py`,
+   `tools/promoted_tools.py`, `tools/topic_sources.py` and `tools/research_checks.py` (tool plugins the tool
+   catalog loads by file), `codebuilder/markdown/`,
    `file_manager/workspace/` (the workspace: the File Manager's default root, where agents' file tools save by
    default, with `project.json`), `path_change/paths.json` (the folder locations, edited by hand), and the
    `data/` folders (for example `squads/data/prompt_starter/`).

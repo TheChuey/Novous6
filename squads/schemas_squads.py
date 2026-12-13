@@ -114,7 +114,7 @@ class PipelineNodeDraft(BaseModel):
     search_retry_micro: Optional[str] = Field(default=None, min_length=1, max_length=64)
     # This member receives Topic Explorer's TOPIC PLAN; the value is how many exact calls one of its tasks runs.
     topic_plan_calls: Optional[int] = Field(default=None, ge=1, le=40)
-    # The Research Squad's flow (orchestration/logic_research_flow.py): this member's research role, and on
+    # The Research Squad's flow (the research flow in orchestration/logic_topic_plan.py): this member's research role, and on
     # the PDF Reader's node how many PDFs of one subtopic it reads.
     research_role: Optional[Literal["web", "pdf", "notes"]] = None
     max_pdfs_per_subtopic: Optional[int] = Field(default=None, ge=3, le=5)

@@ -237,7 +237,7 @@ only while no live run is going. Nothing is committed unless you ask.
 | 1 | A + B: page and PDF tools, check tools, and their unit tests. The squad's behaviour does not change yet. | yes | done 2026-12-12 |
 | 2 | C: engine. Novous runs the plan's calls, member sections, PLAN REVIEW and progress table, the `S0` path, `report_micro`, the PDF cap, and saving PDFs to the file manager. Tests updated. | yes, old squad still loads | done 2026-12-12 |
 | 3 | D: squad files. New prompts, micro agents, `squad.json`, old files moved to `_retired/`. Full test suite. | yes | done 2026-12-12 |
-| 4 | E + F: remaining tests, docs and memory | yes | not started |
+| 4 | E + F: remaining tests, docs and memory | yes | done 2026-12-12 |
 | 5 | Live runs: plan `tr_222d…`, and a plain request | yes | not started |
 
 ## Build notes (kept up to date as phases finish)
@@ -373,3 +373,36 @@ only while no live run is going. Nothing is committed unless you ask.
   research roles.
 - **Left for Phase 4:** the docs and memory (section F), and the README notes on `report_micro` and
   `max_pdfs_per_subtopic`.
+
+**Phase 4 (done 2026-12-12)**
+- **Docs:**
+  - application guide: the section "Research Squad" replaces "Research Squad status"; "From plan to research" is
+    rewritten; the tests section names `tests/`;
+  - lessons doc: the test log entry, **lesson 32** ("Give a small model one job per task, and let code do the
+    mechanical steps") and dated status lines on lessons 21, 22, 23, 25 and 31;
+  - `squads/README_squads.md`: a table of the research settings; `micro_agents/README_micro_agents.md`:
+    `pipeline.report_micro`; `novous_steps/README_novous_steps.md`: the other users of its checks;
+    `orchestration/README_orchestration.md`: `logic_topic_plan.py` in the module tree;
+    `orchestration/LEAD_ORCHESTRATION.md`: the other node fields; `tools/README_tools.md` and
+    `Novous_Software_Architecture.md`: the tool plugin list;
+  - both copies of the prep doc are marked superseded.
+- **Memory:** `topic-explorer-plans-only` is trimmed, and two new notes were added: `research-squad-redesign`
+  (the user's decisions) and `novous-docstring-tools`.
+- **The outside test suite (`E:\Novous5-misc\tests`) found 5 failures caused by phases 1 to 3**, all against
+  the architecture rules (`Novous_Software_Architecture.md`):
+  - A component may have at most two `logic_<topic>.py` and 7 files. **`orchestration/logic_research_flow.py`
+    was merged into `orchestration/logic_topic_plan.py`** as its last section, "The research flow". Its
+    `lead_section` is now `research_lead_section`, the Phase 2 aliases `context_lines` and `sub_title` are gone,
+    and `LeadPattern` reaches the flow as `topic_plans.*`. Where earlier notes say `research_flow.X` or
+    `logic_research_flow.py`, read `logic_topic_plan.X`.
+  - `tools/research_checks.py` is a tool plugin. It was added to `PLUGINS` in `test_architecture.py`, to the tools
+    folder list in `test_tools_and_components.py`, to the architecture doc and to `tools/README_tools.md`.
+    `topic_sources.py` was added to the last two as well, because they lacked it.
+  - The tool count in `test_tools_and_components.py` (41 → 49) and the tool list in `test_interfaces.py` now
+    include the 8 new tools.
+- **Correction:** the Phase 2 notes say `test_micro_agents.py` and `test_novous_steps.py` are not in this
+  checkout. They are in `E:\Novous5-misc\tests`, and they pass in the combined run.
+- `tests/test_research_search.py` needed no change.
+- Tests: repo suite 162 passed (the same 2 pre-existing failures). Combined with `E:\Novous5-misc\tests`: 1037
+  passed, 7 failed, all known (see the lessons doc's test log for 2026-12-12).
+- **Left for Phase 5:** the live runs. Before them, discard the builder's stale draft (see Phase 3).

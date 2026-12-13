@@ -22,24 +22,28 @@ modelProfiles lazily, for prompt generation).
 
 ## Research Squad example
 
-`library/squads/research-squad/` contains a partial, application-built Research Squad. It has a Lead and
-Discovery, Extraction, Document Processing, Analysis, and Verification sub-agents. Its pipeline allows
-the Lead to skip document processing, run Discovery again right after itself, or return to Discovery after
-Verification. Discovery permits eight calls. Its `topic_plan_calls` node setting (at most one node per squad,
-never a Novous step) makes it the member that receives Topic Explorer's TOPIC PLAN, with that many exact calls
-per task. The Lead splits the plan by naming subtopic ids (`orchestration/logic_topic_plan.py`). Like
-`search_retry_micro`, the builder preserves the setting, but you set it in the pipeline definition. Its optional `search_retry_micro` node setting invokes the query-rephrasing worker after an explicit
-no-usable-sources response backed by a completed search; up to three retries use synonyms, a use case and
-an industry context. The orchestrator passes the validated query to Discovery and checks the recorded
-search call. Checker failures and unavailable or incomplete searches do not trigger this mechanism.
-Run and per-agent limits still apply. The setting is preserved by the builder but is configured in the
-pipeline definition; the worker runs its query-only skill in temporary folders.
-The folder demonstrates how squad definitions, agent YAML/Markdown files, tools, and pipeline edges are
-saved together.
+`library/squads/research-squad/` is the Lead squad that researches a topic. It has a Lead, the Web Researcher
+(`discovery-agent`), the PDF Reader (`document-processing-agent`) and the Evidence Summarizer
+(`analysis-agent`), plus its own `research-report-writer` micro agent. Every member can hand off to every other
+member and to FINISH, because the Lead's next task comes from a progress table built in code. How a run goes is
+in the application guide (`app_documentation/Novous6_AI_Application_Guide.md`, "Research Squad").
 
-A live test reached every member, but Verification failed and the final status was `incomplete`. The
-Research Squad should not be described as complete until browser rendering, PDF/DOCX processing, OCR,
-citation verification, automatic evidence-directed routing, and the reusable research skills are available
-and tested. Strict micro checkers run after agent turns, but do not guarantee that every final claim is
-supported or that a URL appearing in a tool result is accessible.
+It uses the research settings that `validate_pipeline` checks. The builder keeps them but has no fields for
+them, so set them in `squad.json`:
+
+| Setting | Where | Rule |
+| --- | --- | --- |
+| `topic_plan_calls` | one node, never a Novous step | 1 to 40. That member receives Topic Explorer's TOPIC PLAN (`orchestration/logic_topic_plan.py`). |
+| `research_role` | node: `web`, `pdf` or `notes` | At most one node each, never a Novous step; the `web` node must be the `topic_plan_calls` node. These turn on the research flow (`orchestration/logic_topic_plan.py`, its last section). |
+| `max_pdfs_per_subtopic` | the `pdf` node only | 3 to 5, default 4. |
+| `report_micro` | the pipeline | A micro agent id; needs `research_role` nodes, and the engine uses it only when it is an `editor`. It writes each subtopic's report section at the finish. |
+| `search_retry_micro` | a node, never a Novous step | A query-rephrasing micro worker run after a no-usable-sources reply backed by a completed search. It is off in the research flow, and the Research Squad no longer sets it. |
+
+Its retired members and micro agents are kept in `_retired/`, which the library scanner skips (`PRUNED_DIRS` in
+`core_engine/logic_library_sources.py`).
+
+Offline tests pass, including a whole run from plan to report, but the rebuilt squad has not yet run live. Don't
+describe it as complete until a live run ends with a report. Browser rendering, OCR and DOCX or table extraction
+are not available. The members' check tools prove where each quote and link came from, not that a claim is
+right.
 No separate research component or duplicate orchestration manager was added.

@@ -28,64 +28,67 @@ File Manager, and MCP Servers. Run Inspector (`/run-inspector`) shows a run's ti
 scratchpad, artifacts, routing, and final answer. Squad Python runs use the isolated code execution
 component.
 
-## Research Squad status
+## Research Squad
 
-Novous6 currently includes a partial Research Squad at `library/squads/research-squad/`. It contains a
-Research Lead and five sub-agents: Discovery, Extraction, Document Processing, Analysis, and Verification.
-The main route is:
+The Research Squad (`library/squads/research-squad/`) researches a topic and writes a report that gives every
+fact's URL. It was rebuilt on 2026-12-12 ([RESEARCH_SQUAD_REDESIGN_PLAN.md](RESEARCH_SQUAD_REDESIGN_PLAN.md)):
+code does the mechanical steps, and each member has one job per task, for one subtopic.
 
-```text
-START -> Discovery -> Extraction -> Document Processing -> Analysis -> Verification -> FINISH
-```
+| Member (id) | Its one job | Its tools | Its output |
+| --- | --- | --- | --- |
+| Research Squad Lead (`research-squad-lead`) | Reads the plan review and the progress table, and sends the next task copied from the table. At the end it writes only an abstract of what failed. | none | tasks; the ABSTRACT |
+| Web Researcher (`discovery-agent`) | Works through the search results Novous already ran for the subtopic and its suggested URLs. Searches within start and search pages, follows links to articles and PDFs, and searches its own way when the planned searches found nothing. | `find_in_page`, `page_links`, `scrape_urls`, `internet_Search_URL_finder`, `factual_lookup`, `check_web_results` | WEB RESULTS lines |
+| PDF Reader (`document-processing-agent`) | Opens the subtopic's waiting PDFs, searches inside each one for the phrase and reads the matching pages. Reports scans, password-protected files and files that are too large. | `open_pdf`, `find_in_pdf`, `read_pdf_pages`, `check_pdf_results` | PDF RESULTS lines |
+| Evidence Summarizer (`analysis-agent`) | Reads only the accepted results, keeps the relevant and credible ones, and summarizes each in its own words with one exact quote, or names a gap. | `check_evidence_notes` | NOTES lines |
+| Report Writer (`research-report-writer`, a micro agent of role `editor`) | At the finish, turns one subtopic's accepted notes into a report section, each fact followed by its URL. | none | report sections |
 
-The Lead may skip Document Processing when it is not needed, send Discovery again right after itself, or
-route Verification back to Discovery for further research. Failed tasks leave the pipeline at the preceding
-successful node. The Lead decides whether to retry, within the per-agent call limit and the run limits (20
-cycles, 60 minutes). Discovery allows eight calls of 10 minutes each.
+**How a run goes** (the research flow in `orchestration/logic_topic_plan.py`, called from `LeadPattern`):
+1. **The plan.** The run uses Topic Explorer's TOPIC PLAN (see "From plan to research" below). A plain request
+   becomes a one-subtopic plan, `S0`: a general search, a factual search and a scholarly lookup of the request's
+   first 12 words.
+2. **Novous runs the plan's searches.** Before each member's turn, Novous records a task brief for the subtopic.
+   On the Web Researcher's first task for a subtopic, Novous runs all of that subtopic's planned calls itself,
+   4 at a time, as the member's own tool calls. When every call comes back empty, it adds one general search.
+   Never-use links are dropped, Wikipedia fallback results of a `site:` search are dropped (the fallback ignores
+   `site:`), and PDF links go to the PDF queue.
+3. **Each member gets a section built in code:**
+   - the Web Researcher: what each call found, and the suggested URLs;
+   - the PDF Reader: the PDF queue, 3 to 5 per subtopic (`max_pdfs_per_subtopic`, default 4); PDFs over the cap
+     are listed as not read;
+   - the Summarizer: each accepted source with its quotes and up to 1,500 characters of what was read (12,000 in
+     all).
+4. **Checked lines.** A member calls its check tool with its lines until it returns `ok: true`, then replies with
+   those lines. A check tool accepts a URL, title, page number or quote only when it is in a tool result of this
+   task. A task counts only when its check accepted the lines for its subtopic; otherwise it fails with the
+   check's problems.
+5. **The Lead** sees "Research plan and progress": a plan review (sizes, start and search pages, weak spots) and
+   one row per subtopic with its next task. The order is: web, then PDFs while any wait, then the summary once a
+   source is accepted. A subtopic that found nothing gets one web retry ("search it your own way"), then becomes
+   a gap. Each step gets at most 2 tasks per subtopic.
+6. **The report.** When every subtopic has notes or is a gap, the Lead finishes and writes only the ABSTRACT.
+   Novous runs the Report Writer once per subtopic that has notes. A section that drops a note's URL, or adds a
+   link or number the notes lack, is not used, and the notes are shown instead. Code assembles the RESEARCH
+   REPORT: ABSTRACT, FINDINGS by reading, SOURCES and COVERAGE. The report is the run's final answer, an
+   artifact, and the work that the Manager hands on and that Save to file writes.
 
-When the run has a TOPIC PLAN from Topic Explorer, Discovery searches it: the Lead names subtopic ids in each
-Discovery task (see "From plan to research" under Topic Explorer). After Discovery explicitly reports no usable
-sources from a recorded completed search, Novous automatically
-asks the query-rephrasing micro worker for up to three distinct retry queries (synonyms, use case, industry)
-and gives each exact phrase to Discovery. It verifies the recorded search used that phrase. This requires
-Discovery to return the specified blocked marker; model compliance is not guaranteed. Search errors,
-exhausted budgets, checker failures, and other blocked reasons do not trigger this automatic retry.
-Worker failure stops the retry and is reported. The worker uses temporary folders, without folder prompts.
-With a topic plan, this retry waits until every planned call has run. A "no usable sources" reply that left
-some of the task's planned calls untried fails, with those calls listed. Without a plan, the no-usable-sources
-assessment is model-reported, not validated against page reads: a live
-run claimed pages had been checked despite recording no `scrape_urls` calls. Blocked replies bypass the
-post-turn micro checkers, and the final report can repeat that unsupported claim.
-Discovery and Extraction must call tools. Squad-specific strict micro checkers check for search results,
-retrieved page text, and unsupported links; Analysis and Verification also receive evidence checks. The
-checks run after the agent turn, not after each individual tool call.
+**Saved PDFs.** Each PDF that `open_pdf` reads during a run is saved in the file manager's folder, under
+`research_pdfs/<topic>_<date>/<subtopic>_<title>.pdf`. A file is never overwritten, and SOURCES gives each saved
+path next to its URL. Scans are not saved, because they have no text to read.
 
-Its assignments reuse Novous's `internet_Search_URL_finder`, `factual_lookup` (Discovery, for a plan's
-`lookup:` sources), `scrape_urls`, `run_python_code`, `read_artifact` (Analysis, and Extraction for a joined
-Discovery input), and `write_squad_scratchpad` tools. The squad is registered and a live run can reach
-each member, as recorded in Run Inspector.
-Search results include `primary_search` diagnostics and `result_source` (`web`, `wikipedia`, or `none`):
-an empty search, an error, and an incomplete search are not equivalent. Wikipedia fallback results still
-need relevance, access, and evidence checks.
-The rephraser proposes search terms for many topics but does not choose URLs, prove semantic equivalence,
-or verify sources. Discovery selects and reads candidate URLs returned by the search tools.
+**Settings** in `squad.json`: node `research_role` (`web`, `pdf` or `notes`), `max_pdfs_per_subtopic` on the
+`pdf` node, and the pipeline's `report_micro`. The builder keeps them but has no fields for them (see
+`squads/README_squads.md`).
 
-The build is partial. The following are not available or were not proven in the test:
+**Retired.** The old Discovery did nine jobs in one turn, and in 22 of 24 live tasks it answered BLOCKED before
+calling any tool (lesson 32). Extraction, Verification and the micro agents `research-tool-check`,
+`research-search-check`, `research-evidence-check` and `research-query-rephraser` are kept in
+`library/squads/research-squad/_retired/`, which Novous never loads.
 
-- the proposed reusable `research_planning`, `internet_search`, `source_evaluation`, `web_extraction`,
-  `document_processing`, `evidence_analysis`, and `research_verification` skills;
-- browser navigation and JavaScript-rendered interaction;
-- dedicated PDF/DOCX download, extraction, OCR, table extraction, and page-preserving document tools;
-- comprehensive citation verification and extraction-quality tools;
-- general evidence-directed routing and parallel execution for research tasks.
-
-The first live test produced artifacts and completed Discovery through Analysis, but Verification failed
-and the run ended `incomplete`. It therefore demonstrates registration and handoffs, not a verified
-evidence-based research report. Two later live runs stopped at Discovery; one retrieved pages but was
-rejected by micro checkers. The search diagnostics and revised retry prompts have focused automated tests
-but have not yet been validated in a full live run. A URL appearing in a tool result does not prove accessibility or
-support for a claim; bounded evidence checks and model judgments do not guarantee that the Lead's final
-report is factual. Treat unresolved claims as unverified and inspect the run's actual evidence.
+**Status.** Offline tests pass (`tests/test_research_flow.py`, `tests/test_research_pipeline.py`), including a
+whole run from plan to report against a fake site. The new squad has **not yet run live**. Not available:
+browser navigation and JavaScript-rendered pages, OCR for scanned PDFs, and DOCX or table extraction. The check
+tools prove that each quote and link came from a tool result, not that a source is right: relevance and
+credibility are the Summarizer's judgement, and a small model can get them wrong.
 
 ## Topic Explorer
 
@@ -133,7 +136,7 @@ It holds the readings, key terms, exclusions, and each subtopic with its categor
 - the Wikipedia article the Interpreter's lookup returned.
 
 Each subtopic gets at most 3, 20 in all, handed out in turns so every subtopic gets one first. Topic Explorer
-does not open them; the Research Squad reads them with `scrape_urls`.
+does not open them; the Research Squad's Web Researcher opens them and searches within them.
 
 **The source list** is `tools/data/topic_sources.json`, and you can edit it. Each category (19 of them) lists
 its sources in order of preference. The sources are:
@@ -161,9 +164,9 @@ An earlier design, which searched, was stopped: searching is the Research Squad'
 
 ### From plan to research
 
-The Research Squad searches a TOPIC PLAN (`orchestration/logic_topic_plan.py`, all code, no model). The plan is
-read back from its text with `build_topic_plan.parse`, the inverse of `build`. Topic Explorer's tool results live
-only in memory, so the archived text is the record. The run uses the first plan it finds, in this order:
+The Research Squad researches a TOPIC PLAN. The plan is read back from its text with `build_topic_plan.parse`, the
+inverse of `build` (`orchestration/logic_topic_plan.py`). Topic Explorer's tool results live only in memory, so
+the archived text is the record. The run uses the first plan it finds, in this order:
 
 1. the Manager's handoff, when Topic Explorer ran before the Research Squad;
 2. `parameters.topic_plan_run`, which the **Topic plan** picker on the Orchestrator Manager page sends;
@@ -171,48 +174,35 @@ only in memory, so the archived text is the record. The run uses the first plan 
 4. a `TOPIC PLAN:` text pasted in the request.
 
 A run id that is not a successful Topic Explorer run with a built plan is reported to the Lead and the
-scratchpad. The run then goes on without a plan.
+scratchpad. The Research Squad's Lead is then told to finish "blocked", because researching the run id as if it
+were a topic would be useless; other squads go on without a plan. With no plan named at all, the Research Squad
+researches the request as subtopic `S0`.
 
-**Which member gets it.** A squad opts in with `topic_plan_calls` on one pipeline node. The Research Squad's
-discovery-agent has `topic_plan_calls: 8`, which is how many exact calls one discovery task can run. It also
-has `max_tool_rounds: 12` and `factual_lookup`, for `lookup:` sources.
+**Which member gets it.** A squad opts in with `topic_plan_calls` on one pipeline node. In the Research Squad
+that is the Web Researcher (`research_role: web`, `topic_plan_calls: 8`). The Lead works one subtopic per task,
+by its id: "Research S1.1 on the web.", "Read the PDFs for S1.1.", "Summarize the evidence for S1.1.". A task
+that names several ids covers only the first; one that names none covers the first subtopic waiting for that
+member.
 
-**The Lead decides the split.** The Lead's state has a "Topic plan" section with:
-- the plan's size (subtopics, calls, URLs) and how many discovery tasks it needs;
-- one coverage line per subtopic, saying which calls already ran and in which task.
+**What the Web Researcher gets.** The subtopic's phrase, reading, exclusions and never-use domains; what each of
+its planned calls found, since Novous ran them before the turn; and the suggested URLs with their labels. Most
+suggested URLs are start or search pages, so the Web Researcher searches within them with `find_in_page` and
+`page_links` rather than reading only their first screen.
 
-A plan that fits goes to discovery in one task. For a bigger plan, the Lead names subtopic ids in each task, for
-example "Search S1.1 and S1.2 from the topic plan.", and discovery can run again right after itself. A task that
-names none gets the whole plan when it fits, otherwise the next subtopics not yet searched that fit.
-
-**What discovery gets.** A "Topic plan for this task" section with its subtopics' exact calls verbatim, their
-suggested URLs, the key terms, the exclusions and the never-use domains. Calls already run are marked.
-Coverage counts only searches that completed, in tasks that succeeded or that found no usable sources after a
-completed search. A timed-out call, or a task a checker failed, is searched again.
-
-**Run every call before giving up.** When discovery reports `BLOCKED: NO_USABLE_SOURCES` but never tried
-some of its subtopics' calls, Novous does not accept it. The task fails with the list of calls not run, and the
-Lead sends those subtopics again; the calls already run are marked. While the plan still has calls to run, the
-automatic rephrasing retry waits. When the Lead's coverage shows unsearched subtopics and discovery has tasks
-left, it is told not to finish.
-
-**What comes after.** When discovery ran several tasks in a row, extraction gets all of their results joined,
-up to 8,000 characters. The rest is in an artifact, which extraction reads with `read_artifact`. Once the plan
-is searched, the automatic search retry rephrases the plan's topic, not the request. When the plan came from
-the Manager's handoff, no member also gets the Manager's summary of it.
+**The earlier flow** stays for a squad that has `topic_plan_calls` but no `research_role`. Its member receives
+the subtopics' exact calls in a "Topic plan for this task" section and runs them itself, and the Lead's state
+shows which calls ran.
 
 **Search links.** `internet_Search_URL_finder` drops relative redirect links, such as `/go/v1/…`, which some
 engines behind ddgs's "auto" backend return. It then tries the next backend. Such links had made every result
 of the first live run unreadable.
 
-**Status.** Offline tests pass (`tests/test_topic_plan_input.py`). Two live Manager runs on 2026-12-10
-confirmed the hand-off:
+**Status.** Two live Manager runs on 2026-12-10 confirmed the hand-off:
 - the plan loaded from the picker's run and from the Manager's handoff;
-- the Lead split it by subtopic id;
-- discovery received the exact calls.
+- the Lead split it by subtopic id.
 
-Both runs still ended blocked at Discovery. The small model ran few of its calls, and the micro checkers
-rejected most replies (Test Results, lesson 31).
+Both runs ended blocked at the old Discovery (lesson 31), which led to the rebuild above. The new flow has
+offline tests only (`tests/test_topic_plan_input.py`, `tests/test_research_flow.py`).
 
 **The Manager.** Its graph is START → topic-explorer → research-squad → FINISH, plus START → research-squad.
 When the request or the picker names a plan run:
@@ -248,10 +238,12 @@ map, dependency/load-order rules, orchestration engine pattern, and historical r
 
 ## Tests and project documentation
 
-In this checkout, automated tests and some documentation-generation scripts live outside the repository
-under `E:\Novous5-misc`. Run tests from the application root:
+Tests live in two places: `tests/` in the repository (Topic Explorer, the Research Squad and its tools) and,
+in this checkout, `E:\Novous5-misc\tests` outside it, with some documentation-generation scripts. Run tests
+from the application root:
 
 ```powershell
+python -m pytest tests
 python -m pytest E:\Novous5-misc\tests
 node --test "E:\Novous5-misc\tests\test_*.mjs"
 ```
