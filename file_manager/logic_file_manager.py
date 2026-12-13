@@ -319,6 +319,30 @@ class FileBackendService:
             "bytes_written": len(content.encode("utf-8")),
         }
 
+    def write_bytes(self, relative_path: str, data: bytes) -> dict:
+        """Write a binary file (a downloaded PDF) inside the active root, creating its folders. Like
+        write_file, it cannot write outside the root; it replaces a file already there, so callers that must
+        not overwrite pick a free name first (see unique_path)."""
+        path = self.resolve_workspace_path(relative_path)
+        if path.exists() and not path.is_file():
+            raise IsADirectoryError(f"Path is not a file: {relative_path}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes(data))
+        return {"path": path.relative_to(self.workspace_root()).as_posix(), "bytes_written": len(data)}
+
+    def unique_path(self, relative_path: str) -> str:
+        """``relative_path``, or the first free name ``stem-2.ext``, ``stem-3.ext``, ... beside it."""
+        clean = relative_path.replace("\\", "/")
+        folder, _, name = clean.rpartition("/")
+        stem, dot, suffix = name.rpartition(".") if "." in name else (name, "", "")
+        candidate, number = clean, 2
+        while self.resolve_workspace_path(candidate).exists():
+            candidate = f"{folder + '/' if folder else ''}{stem}-{number}{dot}{suffix}"
+            number += 1
+            if number > 1000:
+                raise RuntimeError(f"Too many files named like {relative_path}.")
+        return candidate
+
     def create_path(self, relative_path: str, kind: str = "file") -> dict:
         path = self.resolve_workspace_path(relative_path)
         if path.exists():

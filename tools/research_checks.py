@@ -17,8 +17,9 @@ page and quote a member reports must be in a tool result:
   lacks.
 
 "This task" starts at the task brief Novous records when it hands the member a task: a tool result named
-research_task_brief whose content is JSON {subtopic, phrase, reading?, urls: [{url, label}],
-pdfs: [{url, found_on}], never_use: [domain]}. Without one, all of the member's tool results count.
+research_task_brief whose content is JSON {topic, subtopic, phrase, reading?, role, urls: [{url, label}],
+pdfs: [{url, found_on}], never_use: [domain]} (orchestration/logic_research_flow.brief). Without one, all of
+the member's tool results count.
 
 The checks are plain functions over a list of tool results (check_web_lines, check_pdf_lines,
 check_note_lines, accepted_sources, accepted_notes) for tests and Novous code; the tools add the
@@ -434,6 +435,11 @@ def _accepted(results: Iterable[Any], tool_name: str) -> list[dict[str, Any]]:
         if isinstance(data, dict) and data.get("ok") and isinstance(data.get("accepted"), dict):
             found.append(data["accepted"])
     return found
+
+
+def accepted_lines(results: Iterable[Any], tool_name: str, subtopic: str = "") -> list[dict[str, Any]]:
+    """The accepted lines of one check tool in the run (of one subtopic when given), in run order."""
+    return [item for item in _accepted(results, tool_name) if not subtopic or item.get("subtopic") == subtopic]
 
 
 def accepted_sources(results: Iterable[Any], subtopic: str) -> list[dict[str, Any]]:

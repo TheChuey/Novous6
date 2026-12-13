@@ -4,6 +4,7 @@ workspace map), and the one module other components import from tools.
 Public API for other components:
     tool_registry, workspace_files, code_change_preview, ToolConflictError, ToolNotFoundError, ToolReadOnlyError
     ask_user_window(questions)        the pop-up questionnaire (a tool in the promoted_tools.py plugin module)
+    research_checks()                 the Research Squad's check functions (the research_checks.py plugin module)
 """
 
 from fastapi import APIRouter, HTTPException
@@ -20,7 +21,15 @@ from tools.logic_tools import (
 from tools.schemas_tools import RegisterToolRequest, ToolPromptRequest, ToolTitleRequest, UpdateToolRequest
 
 __all__ = ["ToolConflictError", "ToolNotFoundError", "ToolReadOnlyError", "ask_user_window", "code_change_preview",
-           "router", "tool_registry", "workspace_files"]
+           "research_checks", "router", "tool_registry", "workspace_files"]
+
+
+def research_checks():
+    """The plugin module tools/research_checks.py (check_web_lines, accepted_sources, accepted_notes, ...),
+    taken at call time for the same reason as ask_user_window: the catalog may re-execute plugin files."""
+    from tools import research_checks as current
+
+    return current
 
 
 def ask_user_window(questions: str) -> str:

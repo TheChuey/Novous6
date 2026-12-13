@@ -1,0 +1,13 @@
+id: research-report-writer
+name: Research report writer
+role: editor
+focus: >-
+  Turn one subtopic's research notes into one short report paragraph that keeps every fact, with each source's
+  URL in round brackets right after the fact it supports, adding no fact, link or number.
+tools: []
+input: work
+max_items: 1
+policy: {attempts: 2, on_exhausted: error}
+example: |
+  Item: "- The SBA says a business plan should describe the services, the market and the funding (Write your business plan, https://www.sba.gov/plan)\n- The FTC warns firms not to overstate what AI agents can do (Keep your AI claims in check, https://www.ftc.gov/ai.pdf, p.3)"
+  Answer: {"text": "The SBA advises that a business plan describe the services, the market and the funding it needs (https://www.sba.gov/plan). The FTC warns firms not to overstate what AI agents can do (https://www.ftc.gov/ai.pdf, p.3).", "changes": ["joined the two notes into one paragraph"]}

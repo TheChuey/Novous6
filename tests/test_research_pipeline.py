@@ -5,6 +5,7 @@ read_pdf_pages) and the members' check tools (check_web_results, check_pdf_resul
 with no network: web_tools._fetch_page is replaced by a fake site.
 """
 import json
+from types import SimpleNamespace
 
 import fitz
 import pytest
@@ -323,3 +324,72 @@ def test_check_tools_outside_a_run_return_the_format_and_never_raise():
         assert out["ok"] is False and out["format"] and out["next"]
     out = _out(checks.check_web_results(json.dumps({"lines": GOOD_WEB})))
     assert out["ok"] is False  # no run, so no tool results: the page was not read
+
+
+# --- Phase 2: every PDF opened in a squad run is saved in the file manager's folder ----------------------
+
+@pytest.fixture
+def pdf_run(monkeypatch, tmp_path):
+    """A squad run of the PDF Reader on S1.1, with the file manager pointed at a temporary folder."""
+    import datetime as dt
+    import uuid
+
+    import orchestration.logic_orchestration as orchestration
+    from file_manager.interface_file_manager import file_backend
+
+    trace = f"tr_{uuid.uuid4().hex}"
+    agent = "document-processing-agent"
+    monkeypatch.setattr(file_backend, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(web_tools, "_store_found", lambda *args, **kwargs: None)
+    orchestration.record_live_tool_result(trace, agent, checks.BRIEF_TOOL, {}, json.dumps(
+        {"topic": "AI agent consultation business", "subtopic": "S1.1", "pdfs": [{"url": GUIDE_PDF}]}))
+    folder = tmp_path / "research_pdfs" / f"ai-agent-consultation-business_{dt.date.today().isoformat()}"
+    yield SimpleNamespace(trace=trace, agent=agent, root=tmp_path, folder=folder,
+                          context=lambda run=trace: orchestration.telemetry_bus.agent_context(run, agent))
+    orchestration.TOOL_EVIDENCE.pop(trace, None)
+
+
+def test_a_pdf_opened_in_a_run_is_saved_once_under_its_topic_and_subtopic(pdf_run):
+    with pdf_run.context():
+        opened = _out(web_tools.open_pdf(GUIDE_PDF))
+        found = _out(web_tools.find_in_pdf(GUIDE_PDF, "pricing"))
+    name = "S1.1_ai-agent-consulting-guide-for-small-businesses.pdf"
+    assert opened["saved_to"] == f"research_pdfs/{pdf_run.folder.name}/{name}"
+    assert found["saved_to"] == opened["saved_to"]  # the same PDF in the same run: saved once
+    assert [path.name for path in pdf_run.folder.iterdir()] == [name]
+    assert (pdf_run.folder / name).read_bytes()[:5] == b"%PDF-"
+
+
+def test_a_saved_pdf_is_never_overwritten(pdf_run):
+    import orchestration.logic_orchestration as orchestration
+
+    with pdf_run.context():
+        first = _out(web_tools.open_pdf(GUIDE_PDF))["saved_to"]
+    other = pdf_run.trace + "b"  # another run opens the same PDF: a new file beside the first
+    orchestration.record_live_tool_result(other, pdf_run.agent, checks.BRIEF_TOOL, {}, json.dumps(
+        {"topic": "AI agent consultation business", "subtopic": "S1.1"}))
+    try:
+        with pdf_run.context(other):
+            second = _out(web_tools.open_pdf(GUIDE_PDF))["saved_to"]
+    finally:
+        orchestration.TOOL_EVIDENCE.pop(other, None)
+    assert second == first.removesuffix(".pdf") + "-2.pdf"
+    assert len(list(pdf_run.folder.iterdir())) == 2
+
+
+def test_a_pdf_that_cannot_be_saved_is_still_read(pdf_run, monkeypatch):
+    from file_manager.interface_file_manager import file_backend
+
+    def refuse(path, data):
+        raise PermissionError("the folder is read-only")
+    monkeypatch.setattr(file_backend, "write_bytes", refuse)
+    with pdf_run.context():
+        out = _out(web_tools.open_pdf(GUIDE_PDF))
+    assert out["save_error"] == "the folder is read-only" and "saved_to" not in out
+    assert out["pages"] == 3 and out["first_page"].startswith("AI agent consulting guide")
+
+
+def test_a_pdf_opened_outside_a_squad_run_is_not_saved(pdf_run):
+    out = _out(web_tools.open_pdf(GUIDE_PDF))
+    assert "saved_to" not in out and "save_error" not in out
+    assert not (pdf_run.root / "research_pdfs").exists()

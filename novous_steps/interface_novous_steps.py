@@ -27,10 +27,15 @@ STEPS: dict[str, ModuleType] = {module.STEP_ID: module for module in (build_refe
                                                                       build_topic_plan)}
 
 __all__ = ["POLICY", "STEPS", "BridgeRun", "StepInput", "StepOutput", "ToolCall", "ToolResult", "ToolSpec", "Verdict",
-           "check_claims", "check_expectations", "citable_sources", "citation_problems", "check_tool_call", "evidence_text", "get", "new_facts", "normalise", "ids_of_kind", "parse_topic_plan", "run_micro_tool", "run_step", "source_files", "tool_spec"]
+           "check_claims", "check_expectations", "citable_sources", "citation_problems", "check_tool_call", "evidence_text", "get", "new_facts", "normalise", "ids_of_kind", "parse_topic_plan", "run_micro_tool", "run_step", "source_files", "tool_spec", "topic_call_text",
+           "topic_source_calls"]
 
 # Topic Explorer's TOPIC PLAN text (a run's result, a Manager handoff) read back as data, for the Research Squad.
 parse_topic_plan = build_topic_plan.parse
+# The exact calls that search one source id for a phrase, and a call's text: the Research Squad builds the
+# one-subtopic plan of a plain request (no topic plan) the same way.
+topic_source_calls = build_topic_plan.assignments
+topic_call_text = build_topic_plan.call_text
 
 
 # --- Pipeline steps -----------------------------------------------------------------------------

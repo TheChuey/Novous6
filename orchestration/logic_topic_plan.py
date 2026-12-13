@@ -13,6 +13,10 @@ A plan is read back from the run's archived result (``last_work``), not from its
 live only in memory. ``build_topic_plan.parse`` reads the text build() wrote, so no model writes a call
 or a URL here either.
 
+A squad whose nodes also have ``research_role`` (the Research Squad since its redesign) takes the plan through
+orchestration/logic_research_flow.py instead: Novous runs each subtopic's calls itself, one subtopic per task.
+What follows is the flow of a squad without research roles.
+
 The Lead sees the plan's size, the member's call budget and which subtopics were already searched, and
 decides how to split the plan: it names subtopic ids in the member's task and the member gets exactly
 those subtopics' calls and suggested URLs (a task naming none gets the whole plan when it fits the
@@ -188,19 +192,6 @@ def _open_calls(sub: dict[str, Any], cover: dict[str, dict[str, Any]]) -> int:
     return sum(1 for mark in marks if not mark)
 
 
-def unrun_calls(plan: dict[str, Any], picked: list[str], cover: dict[str, dict[str, Any]],
-                tried: list[dict[str, str]]) -> list[str]:
-    """The calls of ``picked`` subtopics that neither ran before nor were tried now: their call text."""
-    missing = []
-    for sub in plan["subtopics"]:
-        if sub["id"] not in picked:
-            continue
-        marks = (cover.get(sub["id"]) or {}).get("done") or [""] * len(sub["calls"])
-        missing += [call["text"] for call, mark in zip(sub["calls"], marks)
-                    if not mark and not any(_matches(call, search) for search in tried)]
-    return missing
-
-
 # --- Choosing a task's subtopics -------------------------------------------------------------------
 
 def task_ids(text: Any, plan: dict[str, Any]) -> list[str]:
@@ -250,6 +241,11 @@ def _sub_title(sub: dict[str, Any]) -> str:
     where = f" ({sub['reading']}: {sub['title']})" if sub.get("reading") else ""
     category = f" [{sub['category']}]" if sub.get("category") else ""
     return f"{sub['id']}{category} \"{sub['phrase']}\"{where}"
+
+
+# For the Research Squad's flow (logic_research_flow), which shows the same plan context and subtopic titles.
+context_lines = _context_lines
+sub_title = _sub_title
 
 
 def lead_section(plan: dict[str, Any], cover: dict[str, dict[str, Any]], budget: int, member: str,

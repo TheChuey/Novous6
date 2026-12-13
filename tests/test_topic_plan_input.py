@@ -244,17 +244,18 @@ def test_topic_plan_calls_is_kept_and_checked():
         validate_pipeline(pipeline, "lead", ["a", "b"], step_ids=("a",)))
 
 
-def test_the_research_squads_discovery_receives_the_plan():
+def test_the_research_squads_web_researcher_receives_the_plan():
+    """Since the redesign (phase 3) the Web Researcher, discovery-agent, receives the plan one subtopic per task."""
     squad = json.loads((RESEARCH / "squad.json").read_text(encoding="utf-8"))
     pipeline = normalize_pipeline(squad["pipeline"])
     ids = MicroAgentsHost().definitions("research-squad")
     assert not validate_pipeline(pipeline, squad["lead"], squad["members"], ids, tuple(LEAD_NOVOUS_STEPS))
     nodes = {node["agent"]: node for node in pipeline["nodes"]}
-    assert nodes["discovery-agent"]["topic_plan_calls"] == 8
+    assert nodes["discovery-agent"]["topic_plan_calls"] == 8 and nodes["discovery-agent"]["research_role"] == "web"
     assert ["discovery-agent", "discovery-agent"] in pipeline["edges"]
     discovery = (RESEARCH / "discovery-agent.yaml").read_text(encoding="utf-8")
-    assert "  - factual_lookup\n" in discovery and "Topic plan for this task" in discovery
-    assert "Topic plan" in (RESEARCH / "research-squad-lead.md").read_text(encoding="utf-8")
+    assert "  - factual_lookup\n" in discovery and "  - check_web_results\n" in discovery
+    assert "Research plan and progress" in (RESEARCH / "research-squad-lead.md").read_text(encoding="utf-8")
 
 
 # --- The engine: what the Lead and the members are given ----------------------------------------------
@@ -359,40 +360,15 @@ def test_the_manager_hands_a_named_plan_run_to_every_squad(monkeypatch):
 
 # --- Lessons from the first live run (2026-12-10) ------------------------------------------------------
 
-def _blocked(state, task, tried_terms):
-    evidence = tuple(_search(term, status="no_results") for term in tried_terms)
-    task["plan_searches"] = topic_plans.searches(evidence, "discovery-agent")
-    error = orchestration.MemberBlocked("BLOCKED: NO_USABLE_SOURCES\nnothing found")
-    return LeadPattern._plan_calls_check(state, task, error, evidence)
-
-
-def test_no_usable_sources_needs_every_planned_call_tried(monkeypatch):
-    """Live: discovery ran 1 of its 8 calls, then reported no usable sources."""
-    plan = parse_topic_plan(LIVE_PLAN)
-    terms = [c["args"]["search_term"] for s in plan["subtopics"][:2] for c in s["calls"]]
-    task = {"id": "T1", "agent": "discovery-agent", "status": "failed", "topic_subtopics": ["S1.1", "S1.2"]}
-    state = _state(monkeypatch, plan, [task])
-    error = _blocked(state, task, terms[:1])
-    assert isinstance(error, RuntimeError) and not isinstance(error, orchestration.MemberBlocked)
-    assert "did not run 7 of their 8 planned calls" in str(error)
-    assert plan["subtopics"][1]["calls"][3]["text"] in str(error) and terms[0] not in str(error)
-    assert task["plan_counted"] and task["search_retry_eligible"] is False
-    # The call it ran counts: the next task is told not to repeat it.
-    assert LeadPattern.topic_plan_coverage(state)["S1.1"]["done"] == ["T1", "", "", ""]
-    task2 = {"id": "T2", "agent": "discovery-agent", "status": "failed", "topic_subtopics": ["S1.1", "S1.2"]}
-    state.tasks.append(task2)
-    error = _blocked(state, task2, terms[1:])
-    assert isinstance(error, orchestration.MemberBlocked)  # every call tried: a real "no usable sources"
-
-
 def test_the_reworded_retry_waits_until_the_plan_is_searched(monkeypatch):
     plan = parse_topic_plan(LIVE_PLAN)
     task = {"id": "T1", "agent": "discovery-agent", "status": "failed", "topic_subtopics": ["S1.1"],
-            "search_retry_eligible": True, "plan_counted": True, "search_queries": ["x"],
+            "search_retry_eligible": True, "search_queries": ["x"],
             "plan_searches": [{"tool": "internet_Search_URL_finder", "term": c["args"]["search_term"].lower(), "where": ""}
                               for c in plan["subtopics"][0]["calls"]]}
     state = _state(monkeypatch, plan, [task])
     state.search_retries, state.position = {}, "START"
+    state.nodes["discovery-agent"]["search_retry_micro"] = "research-query-rephraser"  # a squad that still has one
     assert LeadPattern()._search_retry(state) == (None, "")
     assert state.search_retries == {}  # no rephrasing was started
 
@@ -402,7 +378,8 @@ def test_the_lead_is_told_not_to_finish_with_subtopics_and_tasks_left(monkeypatc
     task = {"id": "T1", "agent": "discovery-agent", "status": "failed"}
     state = _state(monkeypatch, plan, [task])
     text = LeadPattern.topic_plan_lead_section(state)
-    assert "discovery-agent has used 1 of its 8 tasks: do not finish while subtopics are not searched" in text
+    limit = state.max_calls("discovery-agent")
+    assert f"discovery-agent has used 1 of its {limit} tasks: do not finish while subtopics are not searched" in text
 
 
 def test_a_plan_from_the_handoff_replaces_the_managers_summary_for_every_task(monkeypatch):

@@ -17,6 +17,7 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -690,6 +691,11 @@ def scrape_urls(urls: str, max_chars_per_page: str = "2500") -> str:
 # is fetched once and kept for a while under the link given, so the next look downloads nothing.
 
 DOC_CACHE_MAX = 16
+DOC_CACHE_MAX_BYTES = 150_000_000  # the PDFs' bytes kept for saving them in a later run
+# Every PDF opened during a squad run is saved once in the file manager's folder (its active root), under
+# research_pdfs/<topic>_<date>/<subtopic>_<title>.pdf; outside a squad run nothing is saved.
+PDF_SAVE_FOLDER = "research_pdfs"
+BRIEF_TOOL = "research_task_brief"  # what Novous records when it hands a Research Squad member a task
 PAGE_LINKS_MAX = 40
 FIND_MAX_PASSAGES = 8
 FIND_PASSAGE_CHARS = 450
@@ -750,10 +756,63 @@ def _links(html: str, base: str) -> list[dict]:
     return found
 
 
+def _slug(text, limit: int = 60) -> str:
+    """Lower-case words joined by hyphens, accents dropped, at most ``limit`` characters (a file name part)."""
+    plain = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+    return slug[:limit].rstrip("-")
+
+
+def _task_brief() -> dict:
+    """The calling member's latest Research Squad task brief in this run ({topic, subtopic, ...}), or {}."""
+    try:
+        from orchestration.interface_orchestration import telemetry_bus, tool_results  # lazy: above tools
+
+        context = telemetry_bus.current_context()
+        if not context or not context[0]:
+            return {}
+        agent = str(context[1] or "")
+        for result in reversed(tool_results(context[0])):
+            if result.tool == BRIEF_TOOL and (not agent or not result.agent or result.agent == agent):
+                data = json.loads(result.content)
+                return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_pdf(doc: dict, data: bytes) -> tuple[str, str]:
+    """Save a downloaded PDF in the file manager's folder, never over another file: (path inside the
+    folder, '') or ('', why it was not saved). A failure never stops the PDF from being read."""
+    try:
+        from file_manager.interface_file_manager import file_backend  # lazy: file_manager is beside tools
+
+        brief = _task_brief()
+        day = dt.date.today().isoformat()
+        topic = _slug(brief.get("topic"))
+        folder = f"{PDF_SAVE_FOLDER}/{topic or 'unsorted'}_{day}"
+        name = _slug(doc.get("title")) or _slug(urlparse(doc["url"]).path.rsplit("/", 1)[-1].removesuffix(".pdf")) \
+            or "document"
+        subtopic = str(brief.get("subtopic") or "")
+        if re.fullmatch(r"S\d+(?:\.\d+)?", subtopic):
+            name = f"{subtopic}_{name}"
+        path = file_backend.unique_path(f"{folder}/{name}.pdf")
+        return file_backend.write_bytes(path, data)["path"], ""
+    except Exception as exc:
+        return "", _reason(exc)
+
+
+def _saved(doc: dict) -> dict:
+    """saved_to (or save_error) of a PDF in the current squad run, for the PDF tools' replies."""
+    path, error = (doc.get("saved") or {}).get(_current_run(), ("", ""))
+    return {"saved_to": path} if path else {"save_error": error} if error else {}
+
+
 def _open_doc(url: str) -> dict:
     """One page or PDF, read whole: {url, requested_url?, kind, title, text, pages (PDF page texts, else
-    None), links, info}. Kept under the link given; stored once per squad run as an artifact. Raises on
-    failure, like _scrape_one."""
+    None), links, info, data (a PDF's bytes)}. Kept under the link given; stored once per squad run as an
+    artifact, and a PDF saved once per squad run in the file manager's folder. Raises on failure, like
+    _scrape_one."""
     run = _current_run()
     with _doc_lock:
         doc = _doc_cache.get(url)
@@ -765,7 +824,7 @@ def _open_doc(url: str) -> dict:
         if kind == "pdf":
             title, pages = _pdf_pages(body)
             doc = {"url": final_url, "kind": "pdf", "title": title, "text": " ".join(pages), "pages": pages,
-                   "links": [], "info": {}}
+                   "links": [], "info": {}, "data": bytes(body)}
         else:
             start = body.lower().find("<html") if re.match(r"\s*<DOCUMENT>", body) else -1
             html = body[start:] if start > 0 else body
@@ -778,10 +837,11 @@ def _open_doc(url: str) -> dict:
             doc["url"] = url  # a signed storage link expires: keep the one given (see _scrape_one)
         if doc["url"] != url:
             doc["requested_url"] = url
-        doc["stored_runs"] = set()
+        doc["stored_runs"], doc["saved"] = set(), {}
         with _doc_lock:
             _doc_cache[url] = doc
-            while len(_doc_cache) > DOC_CACHE_MAX:
+            while len(_doc_cache) > DOC_CACHE_MAX or (
+                    len(_doc_cache) > 1 and sum(len(d.get("data") or b"") for d in _doc_cache.values()) > DOC_CACHE_MAX_BYTES):
                 _doc_cache.popitem(last=False)
     if run and run not in doc["stored_runs"]:
         doc["stored_runs"].add(run)
@@ -789,6 +849,8 @@ def _open_doc(url: str) -> dict:
             if doc["pages"] else doc["text"]
         _store_found(whole, title=doc["title"] or doc["url"], kind="pdf_text" if doc["pages"] else "web_page",
                      source_url=url)
+    if run and doc.get("data") and run not in doc["saved"]:
+        doc["saved"][run] = _save_pdf(doc, doc["data"])
     return doc
 
 
@@ -915,8 +977,9 @@ def find_in_page(url: str, terms: str) -> str:
     terms: the words or phrases to look for, separated by commas, for example "business plan, funding".
     A phrase found nowhere is looked for word by word. Passages come best first (most terms matched);
     at is the passage's position in the text, and page its page when the link is a PDF.
+    During a squad run a PDF is saved in the file manager's folder: saved_to is its path there.
     Returns JSON: {url, requested_url?, title, chars, terms: [str], passages: [{at, text, matched: [str]}],
-    note?, error?}.
+    note?, saved_to?, save_error?, error?}.
     """
     wanted = _find_terms(terms)
     if not wanted:
@@ -926,7 +989,7 @@ def find_in_page(url: str, terms: str) -> str:
     if doc is None:
         return _dump({"title": "", "chars": 0, "terms": wanted, "passages": [], **failed})
     passages = _doc_passages(doc, wanted)
-    out = {**_where(doc), "chars": len(doc["text"]), "terms": wanted, "passages": passages}
+    out = {**_where(doc), "chars": len(doc["text"]), "terms": wanted, "passages": passages, **_saved(doc)}
     if not passages:
         out["note"] = "None of the terms is in the text."
     return _dump(out)
@@ -939,14 +1002,16 @@ def open_pdf(url: str) -> str:
 
     Then search inside it with find_in_pdf and read its pages with read_pdf_pages, passing the same url.
     A scanned PDF (no text layer), a password-protected one or a larger file is reported in error.
-    Returns JSON: {url, requested_url?, title, pages, chars, first_page, error?}.
+    During a squad run the PDF is saved once in the file manager's folder, under
+    research_pdfs/<topic>_<date>/<subtopic>_<title>.pdf: saved_to is its path there (save_error says why not).
+    Returns JSON: {url, requested_url?, title, pages, chars, first_page, saved_to?, save_error?, error?}.
     """
     doc, failed = _looked_up(url, True, "read it with find_in_page or scrape_urls.")
     if doc is None:
         return _dump({"title": "", "pages": 0, "chars": 0, "first_page": "", **failed})
     first = next((text for text in doc["pages"] if text), "")
     return _dump({**_where(doc), "pages": len(doc["pages"]), "chars": len(doc["text"]),
-                  "first_page": _cap(first, OPEN_FIRST_PAGE_CHARS)[0]})
+                  "first_page": _cap(first, OPEN_FIRST_PAGE_CHARS)[0], **_saved(doc)})
 
 
 @tool
@@ -957,7 +1022,7 @@ def find_in_pdf(url: str, terms: str) -> str:
     A phrase found nowhere is looked for word by word. Results come best first (most terms matched).
     Read a whole page with read_pdf_pages.
     Returns JSON: {url, requested_url?, title, pages, terms: [str], found: [{page, at, text, matched: [str]}],
-    note?, error?}.
+    note?, saved_to?, save_error?, error?}.
     """
     wanted = _find_terms(terms)
     if not wanted:
@@ -967,7 +1032,7 @@ def find_in_pdf(url: str, terms: str) -> str:
     if doc is None:
         return _dump({"title": "", "pages": 0, "terms": wanted, "found": [], **failed})
     found = _doc_passages(doc, wanted)
-    out = {**_where(doc), "pages": len(doc["pages"]), "terms": wanted, "found": found}
+    out = {**_where(doc), "pages": len(doc["pages"]), "terms": wanted, "found": found, **_saved(doc)}
     if not found:
         out["note"] = "None of the terms is in the PDF's text."
     return _dump(out)
@@ -978,7 +1043,8 @@ def read_pdf_pages(url: str, pages: str) -> str:
     """Read the text of up to 3 pages of one PDF, to quote it and cite the page.
 
     pages: page numbers, such as "3", "3, 7" or "3-5" (at most 3 pages a call; the first page is 1).
-    Returns JSON: {url, requested_url?, title, pages, read: [{page, chars, truncated, text}], error?}.
+    Returns JSON: {url, requested_url?, title, pages, read: [{page, chars, truncated, text}], saved_to?,
+    save_error?, error?}.
     """
     doc, failed = _looked_up(url, True, "read it with find_in_page or scrape_urls.")
     if doc is None:
@@ -991,7 +1057,7 @@ def read_pdf_pages(url: str, pages: str) -> str:
     for number in numbers:
         text, truncated = _cap(doc["pages"][number - 1], PDF_PAGE_CHARS)
         read.append({"page": number, "chars": len(doc["pages"][number - 1]), "truncated": truncated, "text": text})
-    return _dump({**_where(doc), "pages": len(doc["pages"]), "read": read})
+    return _dump({**_where(doc), "pages": len(doc["pages"]), "read": read, **_saved(doc)})
 
 
 # What each argument means, for the "## Available Tools" section of an agent's prompt (the catalog's

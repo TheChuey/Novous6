@@ -2,37 +2,36 @@
   "version": 1,
   "id": "research-squad",
   "name": "Research Squad",
-  "description": "Conducts structured, evidence-based internet research with discovery, extraction, document processing, analysis, and verification.",
-  "objective": "Conduct structured internet research and produce an evidence-based report with preserved sources and verification status.",
+  "description": "Researches a topic plan from Topic Explorer (or a plain request) one subtopic at a time: the Web Researcher reads pages, the PDF Reader reads PDFs and the Evidence Summarizer writes checked notes; Novous assembles the research report with every source's URL.",
+  "objective": "Research every subtopic of the topic plan on the web and in PDFs, and produce a research report whose findings each cite a source that was read, with an abstract of what failed.",
   "pattern": "lead",
   "lead": "research-squad-lead",
   "members": [
     "discovery-agent",
-    "extraction-agent",
     "document-processing-agent",
-    "analysis-agent",
-    "verification-agent"
+    "analysis-agent"
   ],
   "pipeline": {
     "nodes": [
       {
         "agent": "discovery-agent",
-        "max_calls": 8,
-        "search_retry_micro": "research-query-rephraser",
+        "max_calls": 20,
+        "timeout_s": 900,
+        "topic_plan_calls": 8,
+        "research_role": "web"
+      },
+      {
+        "agent": "document-processing-agent",
+        "max_calls": 12,
+        "timeout_s": 900,
+        "research_role": "pdf",
+        "max_pdfs_per_subtopic": 4
+      },
+      {
+        "agent": "analysis-agent",
+        "max_calls": 16,
         "timeout_s": 600,
-        "topic_plan_calls": 8
-      },
-      {
-        "agent": "extraction-agent"
-      },
-      {
-        "agent": "document-processing-agent"
-      },
-      {
-        "agent": "analysis-agent"
-      },
-      {
-        "agent": "verification-agent"
+        "research_role": "notes"
       }
     ],
     "edges": [
@@ -46,36 +45,52 @@
       ],
       [
         "discovery-agent",
-        "extraction-agent"
-      ],
-      [
-        "extraction-agent",
         "document-processing-agent"
       ],
       [
-        "extraction-agent",
+        "discovery-agent",
         "analysis-agent"
+      ],
+      [
+        "discovery-agent",
+        "FINISH"
+      ],
+      [
+        "document-processing-agent",
+        "discovery-agent"
+      ],
+      [
+        "document-processing-agent",
+        "document-processing-agent"
       ],
       [
         "document-processing-agent",
         "analysis-agent"
       ],
       [
-        "analysis-agent",
-        "verification-agent"
-      ],
-      [
-        "verification-agent",
+        "document-processing-agent",
         "FINISH"
       ],
       [
-        "verification-agent",
+        "analysis-agent",
         "discovery-agent"
+      ],
+      [
+        "analysis-agent",
+        "document-processing-agent"
+      ],
+      [
+        "analysis-agent",
+        "analysis-agent"
+      ],
+      [
+        "analysis-agent",
+        "FINISH"
       ]
     ],
     "limits": {
-      "max_cycles": 20,
-      "run_timeout_s": 3600
+      "max_cycles": 40,
+      "run_timeout_s": 5400
     },
     "layout": {
       "research-squad-lead": {
@@ -83,52 +98,26 @@
         "y": 60.0
       },
       "START": {
-        "x": 46.0,
-        "y": 124.0
+        "x": 60.0,
+        "y": 290.0
       },
       "discovery-agent": {
-        "x": 146.0,
-        "y": 252.0
-      },
-      "extraction-agent": {
-        "x": 322.0,
-        "y": 374.0
+        "x": 230.0,
+        "y": 290.0
       },
       "document-processing-agent": {
-        "x": 430.0,
-        "y": 205.0
+        "x": 450.0,
+        "y": 180.0
       },
       "analysis-agent": {
-        "x": 565.0,
-        "y": 373.0
-      },
-      "verification-agent": {
-        "x": 649.0,
-        "y": 209.0
+        "x": 450.0,
+        "y": 410.0
       },
       "FINISH": {
-        "x": 820.0,
+        "x": 760.0,
         "y": 290.0
       }
     },
-    "micro": {
-      "discovery-agent": [
-        "research-tool-check",
-        "research-search-check",
-        "tool-call-tester"
-      ],
-      "extraction-agent": [
-        "research-tool-check",
-        "tool-call-tester"
-      ],
-      "analysis-agent": [
-        "research-evidence-check",
-        "fact-checker"
-      ],
-      "verification-agent": [
-        "research-evidence-check",
-        "citation-checker"
-      ]
-    }
+    "report_micro": "research-report-writer"
   }
 }

@@ -14,8 +14,9 @@ The sources JSON looks like::
 A source listed in **either** file supplies both kinds: ``*.md`` files are primary agents and
 ``*.yaml`` files are sub-agents. Relative entries resolve against the repo root;
 ``%VARS%``/``$VARS`` and ``~`` expand. Folders are scanned recursively (hidden folders,
-``__pycache__``, ``node_modules``, ``venv``, ``.git`` and the micro agent folders ``micro_agents``
-and ``micro`` are skipped), and from an extra source
+``__pycache__``, ``node_modules``, ``venv``, ``.git``, the micro agent folders ``micro_agents``
+and ``micro``, and ``_retired`` folders, which keep a squad's retired definitions, are skipped), and
+from an extra source
 only files that look like definitions count: Markdown that opens with a ``---`` frontmatter
 block, YAML that is a mapping with a ``prompt`` key. In the built-in library every YAML file
 counts (so a broken one is reported) and Markdown needs the frontmatter (so a README is not an
@@ -44,7 +45,7 @@ _FOLDER_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # definitions, which are YAML too but are not sub-agents (micro_agents component). skills
 # (library/skills/) holds skills: each <name>.md has frontmatter but is not an agent (squad_skills component).
 PRUNED_DIRS = frozenset({"__pycache__", "node_modules", "venv", ".venv", ".git", "micro_agents", "micro",
-                         "skills"})
+                         "skills", "_retired"})
 MAX_DEFINITION_BYTES = 1_000_000
 
 # path -> (mtime, size, looks like a definition)

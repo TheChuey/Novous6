@@ -102,6 +102,9 @@ export function draftFromDetail(detail) {
     member.timeout_s = settings.get(member.agent_id)?.timeout_s ?? null;
     member.search_retry_micro = settings.get(member.agent_id)?.search_retry_micro ?? null;
     member.topic_plan_calls = settings.get(member.agent_id)?.topic_plan_calls ?? null;
+    // The Research Squad's flow (orchestration/logic_research_flow.py): set in squad.json, kept on save.
+    member.research_role = settings.get(member.agent_id)?.research_role ?? null;
+    member.max_pdfs_per_subtopic = settings.get(member.agent_id)?.max_pdfs_per_subtopic ?? null;
   });
   const draft = {
     id: squad.id,
@@ -117,6 +120,8 @@ export function draftFromDetail(detail) {
     layout: { ...(pipeline.layout || {}) },
     // Micro agents in the diagram: { sub-agent id: [micro id, ...], lead id: [[id, id], ...] }.
     micro: copyMicro(pipeline.micro),
+    // The Lead's micro agent that writes the Research Squad's report (set in squad.json, kept on save).
+    reportMicro: pipeline.report_micro || null,
     readOnly: Boolean(detail.dedicated_pipeline),
     convertible: !detail.has_definition && Boolean(squad.pattern) && squad.pattern !== 'lead' && !detail.dedicated_pipeline,
     hasDefinition: Boolean(detail.has_definition),
@@ -739,6 +744,9 @@ export function savePayload(draft) {
         ...(Number.isInteger(member.timeout_s) ? { timeout_s: member.timeout_s } : {}),
         ...(member.search_retry_micro ? { search_retry_micro: member.search_retry_micro } : {}),
         ...(Number.isInteger(member.topic_plan_calls) ? { topic_plan_calls: member.topic_plan_calls } : {}),
+        ...(member.research_role ? { research_role: member.research_role } : {}),
+        ...(Number.isInteger(member.max_pdfs_per_subtopic)
+          ? { max_pdfs_per_subtopic: member.max_pdfs_per_subtopic } : {}),
       })),
       edges: draft.edges.map(([from, to]) => [from, to]),
       limits,
@@ -746,6 +754,7 @@ export function savePayload(draft) {
       micro: Object.fromEntries(Object.entries(copyMicro(draft.micro))
         .filter(([target, list]) => list.length && (target === draft.lead?.agent_id
           || draft.members.some(member => member.agent_id === target && !member.programmatic)))),
+      ...(draft.reportMicro ? { report_micro: draft.reportMicro } : {}),
     },
   };
 }

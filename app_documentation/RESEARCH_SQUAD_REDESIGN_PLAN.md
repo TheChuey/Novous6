@@ -235,8 +235,8 @@ only while no live run is going. Nothing is committed unless you ask.
 |---|---|---|---|
 | 0 | Copy this plan to `app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md` | yes | done 2026-12-12 |
 | 1 | A + B: page and PDF tools, check tools, and their unit tests. The squad's behaviour does not change yet. | yes | done 2026-12-12 |
-| 2 | C: engine. Novous runs the plan's calls, member sections, PLAN REVIEW and progress table, the `S0` path, `report_micro`, the PDF cap, and saving PDFs to the file manager. Tests updated. | yes, old squad still loads | not started |
-| 3 | D: squad files. New prompts, micro agents, `squad.json`, old files moved to `_retired/`. Full test suite. | yes | not started |
+| 2 | C: engine. Novous runs the plan's calls, member sections, PLAN REVIEW and progress table, the `S0` path, `report_micro`, the PDF cap, and saving PDFs to the file manager. Tests updated. | yes, old squad still loads | done 2026-12-12 |
+| 3 | D: squad files. New prompts, micro agents, `squad.json`, old files moved to `_retired/`. Full test suite. | yes | done 2026-12-12 |
 | 4 | E + F: remaining tests, docs and memory | yes | not started |
 | 5 | Live runs: plan `tr_222d…`, and a plain request | yes | not started |
 
@@ -272,3 +272,104 @@ only while no live run is going. Nothing is committed unless you ask.
   before this work: `tests/test_topic_explorer.py::test_no_member_can_search_or_read_pages` (the Topic Explorer
   members now have `ask_micro_agent`) and `::test_lead_finishes_as_soon_as_the_plan_is_built` (the Lead prompt's
   wording changed).
+
+**Phase 2 (done 2026-12-12)**
+- **New module `orchestration/logic_research_flow.py`** holds the flow; `logic_orchestration.py` only calls it
+  (about 220 lines of hooks, all in `LeadPattern`, named `research_*`). The flow is on when the squad has
+  `research_role` nodes **and** the run has a plan (`LeadPattern.research_on`). The current `squad.json` has no
+  `research_role` yet, so the old flow runs unchanged until Phase 3.
+- **Settings** (validated in `squads/logic_squad_folders.py` and `squads/schemas_squads.py`, kept by the builder in
+  `frontend/static/js/squads/pipeline_model.js`; set them in `squad.json`, the builder has no fields for them):
+  - node `research_role`: `web`, `pdf` or `notes`, at most one node each; the `web` node must be the node with
+    `topic_plan_calls`;
+  - node `max_pdfs_per_subtopic`: 3 to 5 (default 4), only on the `pdf` node;
+  - pipeline `report_micro`: the Report Writer's micro agent id; needs `research_role` nodes; the engine uses it
+    only when it is an editor.
+- **Before a research member's turn** (`LeadPattern._research_start`): the task's subtopic is the first id the
+  Lead named (`S0` included), else the first subtopic waiting for that member; a task naming several gets a note
+  that it covers only the first. Novous records the task brief (`research_flow.brief`, now with `topic` and
+  `role`), **then**, on the Web Researcher's first task for a subtopic, runs all of the subtopic's calls at the
+  same time (`research_flow.run_calls`, 4 at once) through `LeadPattern.research_call`: each call shows as the
+  member's own `TOOL_CALL_START`/`END` and is kept as its tool evidence. One general search of the phrase is added
+  when every call is empty, unless the plan already has that exact general search. Wikipedia fallback results of
+  a `site:` search are dropped (prep doc, section 3). Links are de-duplicated, Never use links dropped, and `.pdf`
+  links go to the PDF queue. A scratchpad note `T1 plan calls for S1.1` lists every call and what it found.
+- **The PDF queue** (`research_flow.pdf_queue`): the subtopic's suggested `.pdf` URLs, then the PDF links its
+  searches found, then those the Web Researcher reported from pages; at most the cap; the rest are listed as
+  "over the cap" in the progress row and COVERAGE.
+- **Member sections** (`research_flow.web_section`, `pdf_section`, `notes_section`) replace the topic-plan
+  section and the previous member's reply. The Summarizer sees each accepted source with its quotes and up to
+  1,500 characters of the text read (12,000 in all).
+- **The Lead** sees `Research plan and progress`: the PLAN REVIEW (sizes, start/search pages, weak spots) and one
+  row per subtopic with its next task, copied from `research_flow.next_step`: web, then PDFs while any wait (2
+  tries), then the summary when a source is accepted (2 tries), else one web retry "search it your own way", then
+  a gap. A named plan that cannot be loaded tells the Lead to finish "blocked" (no `S0`, which would search the
+  run id). The automatic reworded search retry (`search_retry_micro`) is off in this flow.
+- **Change from the plan: the result check is done in code, not by a micro agent.** After a research task,
+  `LeadPattern._research_end` counts it only when the member's check tool returned `ok: true` for its subtopic in
+  that task; otherwise the task fails with the check's last problems. Accepted lines count even when the reply
+  after them said BLOCKED or ran out of rounds. So **Phase 3 does not need the `research-results-check` micro
+  agent**; only `research-report-writer` is new.
+- **The finish** (`LeadPattern._research_finish`): the Lead gets `research_flow.ABSTRACT_PROTOCOL` and the
+  progress, failed searches and recorded problems, and writes only the ABSTRACT. The Report Writer runs once per
+  subtopic with accepted notes (`micro_agents.run_micro`, the notes as the work and their quotes as evidence);
+  its section is used only when it passed and kept every note's URL, otherwise the notes themselves are shown and
+  COVERAGE says why. `research_flow.report` assembles ABSTRACT, FINDINGS by reading, SOURCES (cited sources only,
+  `[S1.1 D1] Title. URL (saved: path)`) and COVERAGE. The report is the final answer, an artifact (`kind:
+  report`) and `last_work` (agent = `report_micro`), so the Manager handoff and Save to file get it.
+- **Saving PDFs:** `file_backend.write_bytes` and `unique_path` in `file_manager/logic_file_manager.py`;
+  `web_tools._save_pdf` names the file from the member's latest brief.
+- Tests: new `tests/test_research_flow.py` (18) and 4 PDF-saving tests in `tests/test_research_pipeline.py` (now
+  23). Full suite: 159 passed and the same 2 pre-existing Topic Explorer failures. The plan's
+  `Novous5-misc/tests/test_micro_agents.py` and `test_novous_steps.py` are not in this checkout.
+- **Left for Phase 3:** the new prompts must tell each member to call its check tool until `ok: true` and reply
+  with its lines; `squad.json` gets the three `research_role` values, `max_pdfs_per_subtopic`, `report_micro`,
+  the new edges and limits; then remove `_plan_calls_check`, `topic_plan_member_section`'s old use for this squad,
+  and update `tests/test_topic_plan_input.py` (it reads the current `squad.json`).
+
+**Phase 3 (done 2026-12-12)**
+- **The three members were rewritten** (`discovery-agent.yaml`, `document-processing-agent.yaml`,
+  `analysis-agent.yaml`, version 2). Ids are kept and the names now say the job: **Web Researcher**, **PDF Reader**,
+  **Evidence Summarizer**. Each has `require_tool_call` and `remind_every_turn`, numbered steps, its fixed line
+  format, and the reminder "call your check tool with your lines until it returns `ok: true`, then reply with your
+  lines exactly as you passed them". There is no BLOCKED ending.
+  - Web Researcher tools: `find_in_page`, `page_links`, `scrape_urls`, `internet_Search_URL_finder`,
+    `factual_lookup`, `check_web_results`; 16 tool rounds. **`scrape_urls` was added** (not in the plan) because
+    the other tools' descriptions point to it.
+  - PDF Reader tools: `open_pdf`, `find_in_pdf`, `read_pdf_pages`, `check_pdf_results`; 18 tool rounds.
+  - Evidence Summarizer tool: `check_evidence_notes`; 6 tool rounds.
+  - The "## Available Tools" section of each prompt was rendered by Novous's own
+    `AgentLibrary._render_tools_section` (the docstring tools), not written by hand.
+- **The Lead** (`research-squad-lead.md`, version 2) copies the four fixed tasks from the progress row ("Research
+  S1.1 on the web.", "Read the PDFs for S1.1.", "Summarize the evidence for S1.1.", and the web retry). Its final
+  answer is only the ABSTRACT. It finishes "blocked" when limits stop it or the plan could not be loaded.
+- **New micro agent `micro/research-report-writer.yaml`**: role `editor`, no tools, `input: work`, one item,
+  2 attempts, then an error (the engine then shows the notes themselves). **No `research-results-check`**: Phase 2
+  does that check in code.
+- **`squad.json`**: members are the three agents; nodes `discovery-agent` (web, `topic_plan_calls` 8, `max_calls`
+  20, 900 s), `document-processing-agent` (pdf, `max_pdfs_per_subtopic` 4, `max_calls` 12, 900 s) and
+  `analysis-agent` (notes, `max_calls` 16, 600 s); `report_micro: research-report-writer`; limits `max_cycles` 40
+  and `run_timeout_s` 5400; no `micro` key. **Change from the plan: the edges are a full mesh** (START → Web
+  Researcher, every member → every member and → FINISH, 13 edges), because the Lead's next task comes from the
+  progress row and can be any member.
+- **Retired** with `git mv`, so the history follows the files: `extraction-agent.yaml` and
+  `verification-agent.yaml` → `_retired/`; the micro agents `research-tool-check`, `research-search-check`,
+  `research-evidence-check` and `research-query-rephraser` → `_retired/micro/`. `_retired/README.md` says why.
+  **The loader did not skip `_retired/` on its own**, so `"_retired"` was added to `PRUNED_DIRS` in
+  `core_engine/logic_library_sources.py`. The micro loader reads only `micro/*.yaml`, so it never sees them.
+- **Engine cleanup:** `LeadPattern._plan_calls_check` and `logic_topic_plan.unrun_calls` were removed, and
+  `topic_plan_coverage` no longer counts unrun planned calls. The old topic-plan member flow
+  (`topic_plan_member_section`, `merged_member_input`, coverage) **is kept** for any squad that has
+  `topic_plan_calls` but no `research_role`.
+- **Tests:** 4 new tests in `tests/test_research_flow.py` (now 22), the last a whole run from plan to report: the real
+  squad, a fake site and Lead, the real tools and check tools. `tests/test_topic_plan_input.py` now checks that the
+  Web Researcher receives the plan. Its test that every planned call must be tried is gone, because code runs
+  them. `tests/test_research_evidence.py` loads the retired rephraser from `_retired/micro/` for its retry tests
+  and checks the full-mesh routing. Full suite: **162 passed** and the same 2 pre-existing Topic Explorer
+  failures.
+- **Left as is:** the builder's unsaved draft `library/squads/research-squad/.builder-draft.json` (gitignored,
+  2026-12-11) still lists the 5 old members. The builder restores it when the squad is opened and only notes that
+  the saved squad changed. **Discard draft** there, or saving it brings the old members back without the
+  research roles.
+- **Left for Phase 4:** the docs and memory (section F), and the README notes on `report_micro` and
+  `max_pdfs_per_subtopic`.

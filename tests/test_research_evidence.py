@@ -19,6 +19,23 @@ from squad_skills.interface_squad_skills import check_call
 
 
 SQUAD = Path(__file__).resolve().parents[1] / "library" / "squads" / "research-squad"
+# The checkers and the query rephraser the Research Squad used before its redesign (phase 3 of
+# RESEARCH_SQUAD_REDESIGN_PLAN.md): kept in _retired/, they still test the micro agent features.
+RETIRED_MICRO = SQUAD / "_retired" / "micro"
+
+
+def _retired(micro_id):
+    definition, problems, _ = micro.validate(micro.parse((RETIRED_MICRO / f"{micro_id}.yaml").read_text()))
+    assert not problems
+    return definition
+
+
+def _use_retired_rephraser(monkeypatch):
+    """The engine's automatic search retry finds the retired rephraser, as a squad that still uses one would."""
+    host = orchestration.micro_host
+    retired = micro.load_all([RETIRED_MICRO], host.tool_exists, host.skill_check)
+    known = orchestration.micro_host.definitions
+    monkeypatch.setattr(orchestration.micro_host, "definitions", lambda squad_id=None: {**known(squad_id), **retired})
 
 
 def _result(tool, content):
@@ -137,14 +154,14 @@ def test_squad_checkers_fail_before_model_on_missing_evidence(checker, turn, wor
         def call_tool(self, name, args):
             return micro.call_micro_tool(name, args, ToolContext(turn=turn, run=turn))
 
-    definition, problems, _ = micro.validate(micro.parse((SQUAD / "micro" / f"{checker}.yaml").read_text()))
-    assert not problems
-    result = micro.run_group([definition], Host(), work)
+    result = micro.run_group([_retired(checker)], Host(), work)
     assert result.status == "fail"
     assert reason in " ".join(result.problems)
 
 
 def test_squad_routing_allows_retry_skip_and_bounded_followup():
+    """One subtopic per task: after any member the Lead may send any member (the next subtopic, a retry, the PDFs
+    or the summary) or finish; the Web Researcher has a task for each subtopic and its retry."""
     squad = json.loads((SQUAD / "squad.json").read_text())
     pipeline = normalize_pipeline(squad["pipeline"])
     state = _LeadState.__new__(_LeadState)
@@ -152,17 +169,14 @@ def test_squad_routing_allows_retry_skip_and_bounded_followup():
     state.nodes = {node["agent"]: node for node in pipeline["nodes"]}
     state.tasks = [{"agent": "discovery-agent", "status": "failed"}]
     state.position = "START"
-    assert "discovery-agent" in state.allowed_next()
-    state.position = "extraction-agent"
-    assert {"document-processing-agent", "analysis-agent"} <= set(state.allowed_next())
-    state.position = "verification-agent"
-    assert state.finish_allowed()
-    assert "discovery-agent" in state.allowed_next()
-    # Discovery may run again right after itself: the Lead splits a topic plan over several tasks.
+    assert state.allowed_next() == ["discovery-agent"] and not state.finish_allowed()
+    members = {"discovery-agent", "document-processing-agent", "analysis-agent"}
+    for member in members:
+        state.position = member
+        assert set(state.allowed_next()) == members and state.finish_allowed()
     state.position = "discovery-agent"
-    assert {"discovery-agent", "extraction-agent"} <= set(state.allowed_next())
     limit = state.max_calls("discovery-agent")
-    assert limit == 8
+    assert limit == 20
     state.tasks.extend([{"agent": "discovery-agent", "status": "failed"}] * (limit - 2))
     assert "discovery-agent" in state.allowed_next()
     state.tasks.append({"agent": "discovery-agent", "status": "failed"})
@@ -192,7 +206,7 @@ def test_rephraser_worker_runs_skill_and_reports_blocked_query(candidate, expect
                               skills_host.execute, check_call)
             return json.dumps({"status": result.status, "result": result.line, "seconds": result.seconds})
 
-    defn = MicroAgentsHost().definitions("research-squad")["research-query-rephraser"]
+    defn = _retired("research-query-rephraser")
     items = micro.split_items(defn, "", task="Rephrase the topic using synonyms.")
     result = micro.run_micro(defn, items, Host(), task="Rephrase the topic using synonyms.")
     assert result.status == expected
@@ -234,15 +248,15 @@ def test_unconfigured_squad_does_not_retry():
 
 
 def test_retry_config_survives_pipeline_and_api_validation():
-    squad = json.loads((SQUAD / "squad.json").read_text())
-    pipeline = normalize_pipeline(squad["pipeline"])
+    pipeline = normalize_pipeline({"nodes": [{"agent": "discovery-agent", "search_retry_micro": "research-query-rephraser"}],
+                                   "edges": [["START", "discovery-agent"], ["discovery-agent", "FINISH"]]})
     assert PipelineDraft(**pipeline).model_dump(exclude_none=True)["nodes"][0]["search_retry_micro"] == \
         "research-query-rephraser"
-    ids = MicroAgentsHost().definitions("research-squad")
-    assert not validate_pipeline(pipeline, squad["lead"], squad["members"], ids)
+    ids = micro.load_all([RETIRED_MICRO])
+    assert not validate_pipeline(pipeline, "lead", ["discovery-agent"], ids)
     pipeline["nodes"][0]["search_retry_micro"] = "missing"
     assert any("unknown search retry" in error for error in
-               validate_pipeline(pipeline, squad["lead"], squad["members"], ids))
+               validate_pipeline(pipeline, "lead", ["discovery-agent"], ids))
 
 
 def test_automatic_retry_runs_worker_and_hands_off_distinct_query(monkeypatch):
@@ -261,6 +275,7 @@ def test_automatic_retry_runs_worker_and_hands_off_distinct_query(monkeypatch):
         return ask
 
     monkeypatch.setattr(orchestration.micro_host, "ask_for", ask_for)
+    _use_retired_rephraser(monkeypatch)
     monkeypatch.setattr(orchestration.squad_scratchpad, "post", lambda *args, **kwargs: {})
     monkeypatch.setattr(orchestration.skills_host, "_folders_for_call",
                         lambda *args: pytest.fail("retry must not ask for run folders"))
@@ -310,6 +325,7 @@ def test_run_cycles_automatically_delegates_retry_before_lead(monkeypatch):
     monkeypatch.setattr(pattern, "_check_cancel", lambda state: None)
     monkeypatch.setattr(pattern, "_consolidate", lambda state: "result")
     monkeypatch.setattr(orchestration.squad_scratchpad, "post", lambda *args, **kwargs: {})
+    _use_retired_rephraser(monkeypatch)
     monkeypatch.setattr(orchestration.micro_host, "ask_for", lambda model: lambda *args: {
         "skill": "research-query-rephrase", "command": "rephrase_query",
         "args": {"candidate": "AI agent advisory services", "anchor": "AI agent"}})
