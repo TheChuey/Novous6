@@ -101,6 +101,7 @@ export function draftFromDetail(detail) {
     member.max_calls = settings.get(member.agent_id)?.max_calls ?? null;
     member.timeout_s = settings.get(member.agent_id)?.timeout_s ?? null;
     member.search_retry_micro = settings.get(member.agent_id)?.search_retry_micro ?? null;
+    member.topic_plan_calls = settings.get(member.agent_id)?.topic_plan_calls ?? null;
   });
   const draft = {
     id: squad.id,
@@ -737,6 +738,7 @@ export function savePayload(draft) {
         ...(Number.isInteger(member.max_calls) ? { max_calls: member.max_calls } : {}),
         ...(Number.isInteger(member.timeout_s) ? { timeout_s: member.timeout_s } : {}),
         ...(member.search_retry_micro ? { search_retry_micro: member.search_retry_micro } : {}),
+        ...(Number.isInteger(member.topic_plan_calls) ? { topic_plan_calls: member.topic_plan_calls } : {}),
       })),
       edges: draft.edges.map(([from, to]) => [from, to]),
       limits,

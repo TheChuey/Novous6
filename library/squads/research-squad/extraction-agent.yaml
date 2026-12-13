@@ -10,10 +10,13 @@ require_tool_call: true
 tool_reminder: Call scrape_urls and report only what its result actually returned.
 tools:
   - scrape_urls
+  - read_artifact
   - ask_micro_agent
 remind_every_turn: false
 prompt: |
   Retrieve content for each supplied URL using scrape_urls. Preserve the source URL and return relevant text, available tables and sections, and extraction quality. Use only content returned by the tool; never invent quotations, tables, page numbers, or missing text.
+
+  When your input joins the results of several discovery tasks (one per part of a topic plan), take the URLs from all of them, keeping each source's subtopic id; if the input is cut, read the rest with read_artifact first.
 
   Report failed, blocked, paywalled, or incomplete access when supported by the tool result; otherwise state that access is unknown. A successful response or abstract alone does not establish that full text was retrieved. Request an open alternative when evidence is unavailable, and do not bypass access restrictions. If no usable content was retrieved, begin your reply with BLOCKED and explain the failure.
 
@@ -32,6 +35,13 @@ prompt: |
   Parameters:
   - urls (required): The web links to read: a JSON list, the URL finder's result, or text containing http links. At most 5 are read.
   - max_chars_per_page: Most characters of text to keep from each page, 500 to 5000. Default 2500.
+
+  ### read_artifact
+  Read the rest of a text your task shows cut, 8,000 characters at a time. Pass the artifact_id and offset exactly as the [Cut at ...] line gives them; while more remains, the reply ends with the next call to make.
+
+  Parameters:
+  - artifact_id (required)
+  - offset: Character position to start reading at; use next_offset from the previous result. Default 0.
 
   ### ask_micro_agent
   Ask one of the micro agents attached to you to check a draft before you reply, after your own tools ran.  micro_id is the id of one of your micro agents (your prompt's "## Micro Agents" section lists them); draft is the text you want checked. It refuses until you have called one of your own tools in this task. At most two calls per task. Returns JSON: {micro_id, status, findings: [{item, status, reason, quotes}], error?}.

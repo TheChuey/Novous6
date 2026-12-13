@@ -18,6 +18,7 @@ import socket
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html import unescape as _unescape
 from urllib.parse import urljoin, urlparse
@@ -228,6 +229,11 @@ _SEARCH_BACKENDS = ("auto", "bing")
 SEARCH_BUDGET_S = 12.0
 
 
+def _absolute_link(item: dict) -> bool:
+    url = str(item.get("href") or item.get("url") or "").strip().lower()
+    return url.startswith(("http://", "https://"))
+
+
 def _search(engine, method: str, query: str, max_results: int, deadline: float | None = None) -> list:
     """Run one ddgs query, trying the next backend when one returns nothing or fails.
     Past ``deadline`` (a time.monotonic() value) no new query is started."""
@@ -241,6 +247,9 @@ def _search(engine, method: str, query: str, max_results: int, deadline: float |
             if "no results" not in str(exc).lower():
                 last = exc
             continue
+        # Some engines "auto" rotates to return their own relative redirect links ("/go/v1/..."): no reader can
+        # open those, so they do not count as results and the next backend is tried.
+        items = [item for item in items if not isinstance(item, dict) or _absolute_link(item)]
         if items:
             return items
     if last is not None:
@@ -505,12 +514,54 @@ def _pdf_read(data: bytes, keep_all: bool = False) -> tuple[str, str, str]:
         raise ValueError("the PDF has no text layer (it may be a scan)")
     full_text = " ".join(re.sub(r"(\w)-\n(\w)", r"\1\2", "\n".join(every)).split())[:PDF_STORE_MAX_CHARS] \
         if keep_all else ""
-    # Metadata titles are often file names, template names ("Templates") or empty; the first real
-    # line is the next best title.
+    return _pdf_title(title, raw), text, full_text
+
+
+def _pdf_title(title: str, raw: str) -> str:
+    """A PDF's title: its metadata title, or the first real line of its text when that is missing or is
+    a file name or template name ("Templates", "Microsoft Word - x.doc")."""
     if len(title.split()) < 2 or title.lower().endswith((".doc", ".docx", ".pdf", ".tex")) or \
             title.lower().startswith("microsoft word"):
         title = next((" ".join(line.split()) for line in raw.splitlines() if len(line.strip()) > 3), "")
-    return title[:200], text, full_text
+    return title[:200]
+
+
+def _pdf_pages(data: bytes) -> tuple[str, list[str]]:
+    """(title, page texts) of a PDF, page by page, up to PDF_STORE_MAX_PAGES pages and PDF_STORE_MAX_CHARS
+    characters in all: for searching inside it and citing a page. Text PDFs only: no OCR."""
+    try:
+        import fitz  # PyMuPDF, imported lazily like trafilatura
+    except ImportError:
+        raise ValueError("reading PDFs needs the pymupdf package")
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception:
+        raise ValueError("could not read the PDF")
+    try:
+        if doc.needs_pass:
+            raise ValueError("the PDF is password-protected")
+        pages: list[str] = []
+        start: list[str] = []
+        size = 0
+        for index in range(min(doc.page_count, PDF_STORE_MAX_PAGES)):
+            raw = doc[index].get_text() or ""
+            if index < 2:
+                start.append(raw)
+            text = " ".join(re.sub(r"(\w)-\n(\w)", r"\1\2", raw).split())
+            pages.append(text)
+            size += len(text)
+            if size >= PDF_STORE_MAX_CHARS:
+                break
+        title = " ".join(str((doc.metadata or {}).get("title") or "").split())
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("could not read the PDF")
+    finally:
+        doc.close()
+    if not any(pages):
+        raise ValueError("the PDF has no text layer (it may be a scan)")
+    return _pdf_title(title, "\n".join(start)), pages
 
 
 def _strip_tags(html: str) -> str:
@@ -628,6 +679,337 @@ def scrape_urls(urls: str, max_chars_per_page: str = "2500") -> str:
               for u in targets if "ok" not in outcomes.get(u, {})]
     failed += [{"url": u, "reason": f"over the {MAX_SCRAPE_URLS}-page limit"} for u in skipped]
     return _dump({"pages": pages, "failed": failed})
+
+
+# ---------------------------------------------------------------------------
+# 2b. Looking inside one page or PDF: its links, its passages, a PDF's pages
+# ---------------------------------------------------------------------------
+# The Research Squad's Web Researcher and PDF Reader open one source at a time and look inside it: the
+# links a start page points to, the passages of a long page about a subtopic, the pages of a PDF that
+# match. scrape_urls shows only the start of a page; these tools search its whole text. Each document
+# is fetched once and kept for a while under the link given, so the next look downloads nothing.
+
+DOC_CACHE_MAX = 16
+PAGE_LINKS_MAX = 40
+FIND_MAX_PASSAGES = 8
+FIND_PASSAGE_CHARS = 450
+FIND_MAX_TERMS = 8
+PDF_READ_MAX_PAGES = 3
+PDF_PAGE_CHARS = 3000
+OPEN_FIRST_PAGE_CHARS = 1500
+_DOWNLOAD_EXTENSIONS = (".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".ppt", ".pptx", ".odt", ".ods")
+_FIND_STOP_WORDS = frozenset("a an and are as at be by for from how in into is it its of on or that the this "
+                             "to with what why".split())
+_A_RE = re.compile(r"(?is)<a\b[^>]*?\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a\s*>")
+
+_doc_cache: "OrderedDict[str, dict]" = OrderedDict()
+_doc_lock = threading.Lock()
+
+
+def _current_run() -> str:
+    try:
+        from orchestration.interface_orchestration import telemetry_bus  # lazy: orchestration is above tools
+
+        context = telemetry_bus.current_context()
+        return str(context[0]) if context and context[0] else ""
+    except Exception:
+        return ""
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, httpx.TimeoutException):
+        return "timed out"
+    if isinstance(exc, httpx.HTTPError):
+        return f"{type(exc).__name__}: {exc}"
+    return str(exc) or type(exc).__name__
+
+
+def _link_kind(url: str, text: str) -> str:
+    path, words = urlparse(url).path.lower(), text.lower()
+    if path.endswith(".pdf") or re.search(r"\bpdf\b", words):
+        return "pdf"
+    if path.endswith(_DOWNLOAD_EXTENSIONS) or "download" in words:
+        return "download"
+    return "page"
+
+
+def _links(html: str, base: str) -> list[dict]:
+    """Every distinct http(s) link of a page, with its text and kind, in page order."""
+    found: list[dict] = []
+    seen: set[str] = set()
+    for match in _A_RE.finditer(html):
+        href = _unescape((match.group(1) or match.group(2) or match.group(3) or "").strip())
+        if not href or href.startswith(("#", "mailto:", "javascript:", "tel:", "data:")):
+            continue
+        url = urljoin(base, href).split("#")[0]
+        if urlparse(url).scheme not in ("http", "https") or url in seen or url == base:
+            continue
+        seen.add(url)
+        text = _strip_tags(match.group(4))[:150]
+        found.append({"text": text, "url": url, "kind": _link_kind(url, text)})
+    return found
+
+
+def _open_doc(url: str) -> dict:
+    """One page or PDF, read whole: {url, requested_url?, kind, title, text, pages (PDF page texts, else
+    None), links, info}. Kept under the link given; stored once per squad run as an artifact. Raises on
+    failure, like _scrape_one."""
+    run = _current_run()
+    with _doc_lock:
+        doc = _doc_cache.get(url)
+        if doc is not None:
+            _doc_cache.move_to_end(url)
+    if doc is None:
+        with _client(follow_redirects=False) as client:
+            final_url, kind, body = _fetch_page(url, client)
+        if kind == "pdf":
+            title, pages = _pdf_pages(body)
+            doc = {"url": final_url, "kind": "pdf", "title": title, "text": " ".join(pages), "pages": pages,
+                   "links": [], "info": {}}
+        else:
+            start = body.lower().find("<html") if re.match(r"\s*<DOCUMENT>", body) else -1
+            html = body[start:] if start > 0 else body
+            title, text, info = _page_text(html, final_url)
+            if not text:
+                raise ValueError("no readable text on the page")
+            doc = {"url": final_url, "kind": "html", "title": title, "text": text, "pages": None,
+                   "links": _links(html, final_url), "info": info}
+        if re.search(r"[?&](?:X-Amz-Signature|Signature|Expires)=", doc["url"], re.IGNORECASE):
+            doc["url"] = url  # a signed storage link expires: keep the one given (see _scrape_one)
+        if doc["url"] != url:
+            doc["requested_url"] = url
+        doc["stored_runs"] = set()
+        with _doc_lock:
+            _doc_cache[url] = doc
+            while len(_doc_cache) > DOC_CACHE_MAX:
+                _doc_cache.popitem(last=False)
+    if run and run not in doc["stored_runs"]:
+        doc["stored_runs"].add(run)
+        whole = "\n\n".join(f"[Page {number}] {text}" for number, text in enumerate(doc["pages"], 1)) \
+            if doc["pages"] else doc["text"]
+        _store_found(whole, title=doc["title"] or doc["url"], kind="pdf_text" if doc["pages"] else "web_page",
+                     source_url=url)
+    return doc
+
+
+def _first_url(value) -> str:
+    found = [u for u in _extract_urls(value) if urlparse(u).scheme in ("http", "https")]
+    return found[0] if found else ""
+
+
+def _find_terms(terms) -> list[str]:
+    """The words to look for: separated by commas, semicolons or new lines; each kept as a phrase."""
+    parts = (" ".join(part.split()).strip(" \"'") for part in re.split(r"[,;\n]", str(terms or "")))
+    return list(dict.fromkeys(part for part in parts if part))[:FIND_MAX_TERMS]
+
+
+def _term_words(term: str) -> list[str]:
+    return [word for word in re.findall(r"[a-z0-9]+", term.lower()) if len(word) > 2 and word not in _FIND_STOP_WORDS]
+
+
+def _passages(text: str, terms: list[str], limit: int, page: int | None = None) -> list[dict]:
+    """Passages of ``text`` around the terms, best first (most distinct terms), each exact text from the
+    source. A term found nowhere as a phrase is looked for word by word."""
+    low = text.lower()
+    hits: list[tuple[int, str]] = []
+    for term in terms:
+        spots = [(found.start(), term) for found in re.finditer(re.escape(term.lower()), low)]
+        if not spots:
+            spots = [(found.start(), word) for word in _term_words(term)
+                     for found in re.finditer(rf"\b{re.escape(word)}", low)]
+        hits.extend(spots)
+    windows: list[dict] = []
+    for at, term in sorted(hits):
+        # A hit inside the last passage (or after a passage that already reaches the end) joins it.
+        if windows and (at < windows[-1]["end"] - 40 or windows[-1]["end"] >= len(text)):
+            windows[-1]["matched"].add(term)
+            continue
+        start = max(0, at - FIND_PASSAGE_CHARS // 3)
+        windows.append({"start": start, "end": min(len(text), start + FIND_PASSAGE_CHARS), "matched": {term}})
+    found: list[dict] = []
+    seen: set[int] = set()
+    for window in windows:
+        start, end = window["start"], window["end"]
+        if start in seen:
+            continue
+        seen.add(start)
+        if start > 0:  # begin and end on whole words
+            space = text.find(" ", start)
+            start = space + 1 if 0 <= space < start + 40 else start
+        if end < len(text):
+            space = text.rfind(" ", start, end)
+            end = space if space > start + 40 else end
+        item = {"at": start, "text": text[start:end].strip(), "matched": sorted(window["matched"])}
+        if page is not None:
+            item = {"page": page, **item}
+        found.append(item)
+    found.sort(key=lambda item: (-len(item["matched"]), item.get("page") or 0, item["at"]))
+    return found[:limit]
+
+
+def _doc_passages(doc: dict, terms: list[str]) -> list[dict]:
+    if not doc["pages"]:
+        return _passages(doc["text"], terms, FIND_MAX_PASSAGES)
+    found = [item for number, text in enumerate(doc["pages"], 1)
+             for item in _passages(text, terms, FIND_MAX_PASSAGES, page=number)]
+    found.sort(key=lambda item: (-len(item["matched"]), item["page"], item["at"]))
+    return found[:FIND_MAX_PASSAGES]
+
+
+def _page_numbers(value, count: int) -> list[int]:
+    numbers: list[int] = []
+    for first, last in re.findall(r"(\d+)(?:\s*(?:-|–|to)\s*(\d+))?", str(value or "")):
+        low, high = int(first), int(last or first)
+        numbers.extend(range(low, min(high, low + PDF_READ_MAX_PAGES - 1) + 1))
+    return [number for number in dict.fromkeys(numbers) if 1 <= number <= count][:PDF_READ_MAX_PAGES]
+
+
+def _looked_up(url, want_pdf: bool | None, tool_hint: str) -> tuple[dict | None, dict]:
+    """(document, {}) or (None, the error reply's fields) for the look-inside tools."""
+    target = _first_url(url)
+    if not target:
+        return None, {"url": str(url or ""), "error": "Give one http(s) link in url."}
+    try:
+        doc = _open_doc(target)
+    except Exception as exc:
+        return None, {"url": target, "error": _reason(exc)}
+    if want_pdf is True and not doc["pages"]:
+        return None, {"url": doc["url"], "title": doc["title"],
+                      "error": f"This link is a web page, not a PDF: {tool_hint}"}
+    if want_pdf is False and doc["pages"]:
+        return None, {"url": doc["url"], "title": doc["title"],
+                      "error": f"This link is a PDF: {tool_hint}"}
+    return doc, {}
+
+
+def _where(doc: dict) -> dict:
+    return {"url": doc["url"], **({"requested_url": doc["requested_url"]} if doc.get("requested_url") else {}),
+            "title": doc["title"]}
+
+
+@tool
+def page_links(url: str, contains: str = "") -> str:
+    """List the links on one web page: to find the articles, reports and downloads that a start page,
+    an index or a site's search page points to.
+
+    contains: optional words, separated by commas; only links whose text or URL has one of them are
+    listed (all links when empty). kind says whether a link is a page, a pdf or a download (doc, xls,
+    csv, zip). Open a page link with find_in_page or scrape_urls, and a pdf link with open_pdf.
+    Returns JSON: {url, requested_url?, title, links: [{text, url, kind}], total, shown, error?}.
+    """
+    doc, failed = _looked_up(url, False, "open it with open_pdf.")
+    if doc is None:
+        return _dump({"links": [], "total": 0, "shown": 0, "title": "", **failed})
+    words = [word for term in _find_terms(contains) for word in [term.lower(), *_term_words(term)]]
+    links = [link for link in doc["links"]
+             if not words or any(word in f"{link['text']} {link['url']}".lower() for word in words)]
+    shown = links[:PAGE_LINKS_MAX]
+    return _dump({**_where(doc), "links": shown, "total": len(links), "shown": len(shown)})
+
+
+@tool
+def find_in_page(url: str, terms: str) -> str:
+    """Search inside one web page or PDF for words, through its whole text (scrape_urls shows only the
+    start of a page), and get the exact passages that contain them.
+
+    terms: the words or phrases to look for, separated by commas, for example "business plan, funding".
+    A phrase found nowhere is looked for word by word. Passages come best first (most terms matched);
+    at is the passage's position in the text, and page its page when the link is a PDF.
+    Returns JSON: {url, requested_url?, title, chars, terms: [str], passages: [{at, text, matched: [str]}],
+    note?, error?}.
+    """
+    wanted = _find_terms(terms)
+    if not wanted:
+        return _dump({"url": str(url or ""), "title": "", "chars": 0, "terms": [], "passages": [],
+                      "error": "Give the words to look for in terms, for example \"business plan, funding\"."})
+    doc, failed = _looked_up(url, None, "")
+    if doc is None:
+        return _dump({"title": "", "chars": 0, "terms": wanted, "passages": [], **failed})
+    passages = _doc_passages(doc, wanted)
+    out = {**_where(doc), "chars": len(doc["text"]), "terms": wanted, "passages": passages}
+    if not passages:
+        out["note"] = "None of the terms is in the text."
+    return _dump(out)
+
+
+@tool
+def open_pdf(url: str) -> str:
+    """Download and open one PDF (a report, paper or guide; at most 25 MB): its title, its number of
+    pages and the start of its first page with text.
+
+    Then search inside it with find_in_pdf and read its pages with read_pdf_pages, passing the same url.
+    A scanned PDF (no text layer), a password-protected one or a larger file is reported in error.
+    Returns JSON: {url, requested_url?, title, pages, chars, first_page, error?}.
+    """
+    doc, failed = _looked_up(url, True, "read it with find_in_page or scrape_urls.")
+    if doc is None:
+        return _dump({"title": "", "pages": 0, "chars": 0, "first_page": "", **failed})
+    first = next((text for text in doc["pages"] if text), "")
+    return _dump({**_where(doc), "pages": len(doc["pages"]), "chars": len(doc["text"]),
+                  "first_page": _cap(first, OPEN_FIRST_PAGE_CHARS)[0]})
+
+
+@tool
+def find_in_pdf(url: str, terms: str) -> str:
+    """Search inside one PDF for words and get the pages where they are, each with the exact passage.
+
+    terms: the words or phrases to look for, separated by commas, for example "AI agents, consulting".
+    A phrase found nowhere is looked for word by word. Results come best first (most terms matched).
+    Read a whole page with read_pdf_pages.
+    Returns JSON: {url, requested_url?, title, pages, terms: [str], found: [{page, at, text, matched: [str]}],
+    note?, error?}.
+    """
+    wanted = _find_terms(terms)
+    if not wanted:
+        return _dump({"url": str(url or ""), "title": "", "pages": 0, "terms": [], "found": [],
+                      "error": "Give the words to look for in terms, for example \"AI agents, consulting\"."})
+    doc, failed = _looked_up(url, True, "search it with find_in_page.")
+    if doc is None:
+        return _dump({"title": "", "pages": 0, "terms": wanted, "found": [], **failed})
+    found = _doc_passages(doc, wanted)
+    out = {**_where(doc), "pages": len(doc["pages"]), "terms": wanted, "found": found}
+    if not found:
+        out["note"] = "None of the terms is in the PDF's text."
+    return _dump(out)
+
+
+@tool
+def read_pdf_pages(url: str, pages: str) -> str:
+    """Read the text of up to 3 pages of one PDF, to quote it and cite the page.
+
+    pages: page numbers, such as "3", "3, 7" or "3-5" (at most 3 pages a call; the first page is 1).
+    Returns JSON: {url, requested_url?, title, pages, read: [{page, chars, truncated, text}], error?}.
+    """
+    doc, failed = _looked_up(url, True, "read it with find_in_page or scrape_urls.")
+    if doc is None:
+        return _dump({"title": "", "pages": 0, "read": [], **failed})
+    numbers = _page_numbers(pages, len(doc["pages"]))
+    if not numbers:
+        return _dump({**_where(doc), "pages": len(doc["pages"]), "read": [],
+                      "error": f"Give page numbers from 1 to {len(doc['pages'])} in pages, for example \"3\" or \"3-5\"."})
+    read = []
+    for number in numbers:
+        text, truncated = _cap(doc["pages"][number - 1], PDF_PAGE_CHARS)
+        read.append({"page": number, "chars": len(doc["pages"][number - 1]), "truncated": truncated, "text": text})
+    return _dump({**_where(doc), "pages": len(doc["pages"]), "read": read})
+
+
+# What each argument means, for the "## Available Tools" section of an agent's prompt (the catalog's
+# shared PARAMETER_DESCRIPTIONS would give "url" and "pages" no wording, or the wrong one).
+_ONE_LINK = "One http(s) link, exactly as a tool returned it."
+_PDF_LINK = "The PDF's http(s) link, exactly as a tool returned it; the same link for open_pdf, find_in_pdf and read_pdf_pages."
+_TERMS = "The words or phrases to look for, separated by commas, for example: business plan, funding."
+page_links.parameter_descriptions = {
+    "url": _ONE_LINK,
+    "contains": "Optional words, separated by commas: only links whose text or URL has one of them are listed. Empty lists every link.",
+}
+find_in_page.parameter_descriptions = {"url": _ONE_LINK, "terms": _TERMS}
+open_pdf.parameter_descriptions = {"url": _PDF_LINK}
+find_in_pdf.parameter_descriptions = {"url": _PDF_LINK, "terms": _TERMS}
+read_pdf_pages.parameter_descriptions = {
+    "url": _PDF_LINK,
+    "pages": "Page numbers to read, for example 3, or 3, 7, or 3-5; at most 3 pages a call, the first page is 1.",
+}
 
 
 # ---------------------------------------------------------------------------

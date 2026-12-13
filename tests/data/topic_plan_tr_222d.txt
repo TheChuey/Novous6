@@ -1,0 +1,67 @@
+TOPIC PLAN: AI agent consultation business | anchor: AI agent consultation
+Readings: R1 A business model that provides services and advice related to AI agents, including their development, deployment, and management.; R2 A company that specializes in consulting with businesses to integrate and utilize AI agents for various applications.
+Key terms: AI agent services; AI consulting business; AI deployment consulting | Exclude: AI research; AI development; general AI services
+Never use: reuters.com
+How each source id is searched: search:<mode> = internet_Search_URL_finder with search=<mode>; lookup:<db> = factual_lookup with source=<db>; site:<domain> = internet_Search_URL_finder with "<phrase> site:<domain>" and search=general; knowledge:<id> = search_knowledge_branch. The exact calls are in Full detail.
+S1.1 [business] "AI agent consultation business model" (R1: business model analysis)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+S1.2 [business] "AI agent consultation services advice" (R1: services and advice)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+S1.3 [business] "AI agent consultation development deployment management" (R1: development, deployment, and management)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+S2.1 [business] "AI agent consultation business integration" (R2: business integration)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+S2.2 [business] "AI agent consultation AI agent utilization" (R2: AI agent utilization)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+S2.3 [business] "AI agent consultation various applications" (R2: various applications)
+  search: site:sba.gov, site:investopedia.com, site:ftc.gov (PDF)
+SUGGESTED URLS (built from the source list; Topic Explorer did not open them, so read them before citing): each subtopic's first URL; all of them are in Full detail
+Background: https://en.wikipedia.org/wiki/AI_agent (Wikipedia: AI agent)
+S1.1, S1.2, S1.3, S2.1, S2.2, S2.3 https://www.sba.gov/business-guide   (sba.gov start page)
+
+--- Full detail ---
+Exact calls for each subtopic:
+S1.1 "AI agent consultation business model"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation business model site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation business model site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation business model site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation business model filetype:pdf site:ftc.gov", search="general", max_results="6")
+S1.2 "AI agent consultation services advice"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation services advice site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation services advice site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation services advice site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation services advice filetype:pdf site:ftc.gov", search="general", max_results="6")
+S1.3 "AI agent consultation development deployment management"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation development deployment management site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation development deployment management site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation development deployment management site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation development deployment management filetype:pdf site:ftc.gov", search="general", max_results="6")
+S2.1 "AI agent consultation business integration"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation business integration site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation business integration site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation business integration site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation business integration filetype:pdf site:ftc.gov", search="general", max_results="6")
+S2.2 "AI agent consultation AI agent utilization"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation AI agent utilization site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation AI agent utilization site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation AI agent utilization site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation AI agent utilization filetype:pdf site:ftc.gov", search="general", max_results="6")
+S2.3 "AI agent consultation various applications"
+- site:sba.gov: internet_Search_URL_finder(search_term="AI agent consultation various applications site:sba.gov", search="general", max_results="6")
+- site:investopedia.com: internet_Search_URL_finder(search_term="AI agent consultation various applications site:investopedia.com", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation various applications site:ftc.gov", search="general", max_results="6")
+- site:ftc.gov: internet_Search_URL_finder(search_term="AI agent consultation various applications filetype:pdf site:ftc.gov", search="general", max_results="6")
+SUGGESTED URLS (built from the source list; Topic Explorer did not open them, so read them before citing):
+Background: https://en.wikipedia.org/wiki/AI_agent (Wikipedia: AI agent)
+S1.1, S1.2, S1.3, S2.1, S2.2, S2.3 https://www.sba.gov/business-guide   (sba.gov start page)
+S1.1 https://www.investopedia.com/search?q=AI+agent+consultation+business+model   (investopedia.com search page)
+S1.1, S1.2, S1.3, S2.1, S2.2, S2.3 https://www.ftc.gov/business-guidance   (ftc.gov start page, PDF)
+S1.2 https://www.investopedia.com/search?q=AI+agent+consultation+services+advice   (investopedia.com search page)
+S1.3 https://www.investopedia.com/search?q=AI+agent+consultation+development+deployment+management   (investopedia.com search page)
+S2.1 https://www.investopedia.com/search?q=AI+agent+consultation+business+integration   (investopedia.com search page)
+S2.2 https://www.investopedia.com/search?q=AI+agent+consultation+AI+agent+utilization   (investopedia.com search page)
+S2.3 https://www.investopedia.com/search?q=AI+agent+consultation+various+applications   (investopedia.com search page)
+Sources used:
+- site:sba.gov: US Small Business Administration: guides to planning, starting and running a business (checked 2026-12-10)
+- site:investopedia.com: Investopedia: plain definitions of business, finance and economics terms (checked 2026-12-10)
+- site:ftc.gov: US Federal Trade Commission: business guidance, consumer protection and reports (PDF; checked 2026-12-10)

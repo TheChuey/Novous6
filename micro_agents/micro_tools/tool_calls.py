@@ -130,12 +130,13 @@ def check_result_counts(ctx, text: str) -> str:
 
 
 def check_search_results(ctx) -> str:
-    """Check that this turn's web search returned at least one result.
+    """Check that this turn's web search (or database lookup) returned at least one result.
 
-    Returns JSON: {error: str}. A missing, malformed, or unsuccessful search is an error.
+    Returns JSON: {error: str}. A missing, malformed, or unsuccessful search is an error. A factual_lookup
+    counts: a topic plan's lookup:<db> sources are searched with it.
     """
     for result in ctx.turn:
-        if result.tool != "internet_Search_URL_finder":
+        if result.tool not in ("internet_Search_URL_finder", "factual_lookup"):
             continue
         try:
             data = json.loads(result.content)

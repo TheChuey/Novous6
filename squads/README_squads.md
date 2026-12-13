@@ -24,8 +24,11 @@ modelProfiles lazily, for prompt generation).
 
 `library/squads/research-squad/` contains a partial, application-built Research Squad. It has a Lead and
 Discovery, Extraction, Document Processing, Analysis, and Verification sub-agents. Its pipeline allows
-the Lead to skip document processing or return to Discovery after Verification. Discovery permits four
-calls. Its optional `search_retry_micro` node setting invokes the query-rephrasing worker after an explicit
+the Lead to skip document processing, run Discovery again right after itself, or return to Discovery after
+Verification. Discovery permits eight calls. Its `topic_plan_calls` node setting (at most one node per squad,
+never a Novous step) makes it the member that receives Topic Explorer's TOPIC PLAN, with that many exact calls
+per task. The Lead splits the plan by naming subtopic ids (`orchestration/logic_topic_plan.py`). Like
+`search_retry_micro`, the builder preserves the setting, but you set it in the pipeline definition. Its optional `search_retry_micro` node setting invokes the query-rephrasing worker after an explicit
 no-usable-sources response backed by a completed search; up to three retries use synonyms, a use case and
 an industry context. The orchestrator passes the validated query to Discovery and checks the recorded
 search call. Checker failures and unavailable or incomplete searches do not trigger this mechanism.

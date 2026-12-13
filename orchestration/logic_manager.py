@@ -45,6 +45,7 @@ from orchestration.logic_orchestration import (
     subagent_runner,
     telemetry_bus,
 )
+from orchestration import logic_topic_plan as topic_plans
 from orchestration.schemas_orchestration import ManagerSave, OrchestrationRequest, OrchestrationResponse
 
 MANAGER_ID = "orchestrator-manager"  # the Manager agent's id; also the label of its runs
@@ -422,6 +423,7 @@ class ManagerPattern(LeadPattern):
             if problems:
                 raise ManagerInvalid(problems)
             state = _ManagerState(run, definition, squads)
+            self._given_topic_plan(state)
             status, final_answer = self._run_cycles(state)
         except LeadDecisionsExhausted as exc:
             status, final_answer = "error", f"Workflow stopped (manager_invalid_decisions): {exc}"
@@ -437,6 +439,34 @@ class ManagerPattern(LeadPattern):
         }
         return self._finish(run, status, final_answer, payload, {})
 
+    @staticmethod
+    def _given_topic_plan(state: _LeadState) -> None:
+        """A Topic Explorer run the request names (the picker's ``topic_plan_run``, or a run id in the request):
+        every squad run gets it as ``parameters["topic_plan_run"]``, so a squad that takes a topic plan starts
+        from it, and the Manager is told so. A run whose plan cannot be read is reported, not handed on."""
+        request = state.run.request
+        parameters = dict(request.parameters or {})
+        run_id = str(parameters.pop(topic_plans.PARAMETER, "") or "").strip() or topic_plans.find_run_id(request.user_query)
+        state.topic_plan_note = ""
+        if not run_id:
+            return
+        plan, problem = topic_plans.load_from_run(run_id)
+        if plan is None:
+            request.parameters = parameters
+            state.topic_plan_note = f"The request names Topic Explorer run {run_id}, but its plan cannot be used: {problem}"
+            squad_scratchpad.post(state.run.trace_id, MANAGER_ID, "note", "Topic plan not used", state.topic_plan_note)
+            return
+        request.parameters = {**parameters, topic_plans.PARAMETER: run_id}
+        takers = [squad_id for squad_id in state.members
+                  if any(isinstance(node, dict) and node.get(topic_plans.NODE_KEY)
+                         for node in (((squad_registry.get_squad(squad_id) or {}).get("pipeline") or {}).get("nodes") or []))]
+        state.topic_plan_note = (
+            f"Topic plan given: Topic Explorer run {run_id}, topic \"{plan['topic']}\", {len(plan['subtopics'])} "
+            f"subtopics, {topic_plans.calls_total(plan)} exact calls. Every squad run receives it"
+            + (f"; {', '.join(takers)} start{'s' if len(takers) == 1 else ''} from it, so Topic Explorer is not "
+               "needed for this request." if takers else "."))
+        squad_scratchpad.post(state.run.trace_id, MANAGER_ID, "note", "Topic plan", state.topic_plan_note)
+
     def _cycle_sections(self, state: _LeadState) -> list[tuple[str, str]]:
         """The Lead's sections, with a table of squads in place of the squad's agents."""
         table = ["| squad | what it does | lead | calls | last status |"]
@@ -451,6 +481,8 @@ class ManagerPattern(LeadPattern):
         for name, text in super()._cycle_sections(state):
             new_name, new_text = renamed.get(name, (name, None))
             sections.append((new_name, text if new_text is None else new_text))
+            if name == "Objective" and getattr(state, "topic_plan_note", ""):
+                sections.append(("Topic plan", state.topic_plan_note))
         return sections
 
     @staticmethod

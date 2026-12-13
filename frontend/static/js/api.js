@@ -378,6 +378,11 @@ export const Api = {
     return get('/api/orchestration/manager/template');
   },
 
+  /** Successful Topic Explorer runs whose TOPIC PLAN can be read, newest first: { plans: [...] }. */
+  async listTopicPlans() {
+    return get('/api/orchestration/topic-plans');
+  },
+
   async startManagerRun(userQuery, parameters = {}) {
     return sendForProblems('POST', '/api/orchestration/manager/run/start', { user_query: userQuery, parameters });
   },

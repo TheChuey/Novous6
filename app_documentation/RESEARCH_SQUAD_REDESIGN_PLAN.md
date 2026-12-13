@@ -1,0 +1,274 @@
+<!-- Approved 2026-12-12. Copy of C:\Users\43319\.claude\plans\redesign-research-squad-lets-lazy-trinket-of-bb1e7586-5e09-46da-9717-c8eaeefc081a.md : keep both copies the same. -->
+
+# Plan: Research Squad redesign (Lead dispatches Web Researcher, PDF Reader, Evidence Summarizer; a Lead micro agent writes the report)
+
+## Context
+
+The Research Squad receives Topic Explorer's TOPIC PLAN (phase 2 works), but no research happens. In 22 of 24 live
+tasks the 14B discovery-agent wrote "BLOCKED" before it called any tool, and nothing reached extraction (see
+`app_documentation/RESEARCH_SQUAD_DISCOVERY_REDESIGN_PREP.md`). Discovery does 9 jobs in one turn. It fails the
+mechanical ones (running a list of exact calls) and does the judgment job (relevance) well.
+
+**What you decided:**
+- The **Lead evaluates the Topic Explorer output** and gives each subagent **one specific job**.
+- **Subagents are tool-using agents.** A URL may be a page to read, a page with something to download, or a start
+  page that has to be searched within.
+- **Search is part of the web agent's task.** **Novous runs the plan's exact calls** when that task starts, and the
+  agent works from the results.
+- **Old members are retired.** Their names are kept where they fit the new job.
+- **A Lead micro agent writes the report** with all the facts and URLs. The **Lead writes only an abstract** of the
+  failures and problems.
+
+**Facts from the 5 test outputs (`Desktop\TEST TOPIC DEV Agent`) that the design handles:**
+- **They are not the plan itself.** They are the Topic Explorer Lead's markdown summaries, in 5 different formats:
+  one has no subtopic ids and one has no calls. The squad keeps reading the **code-built TOPIC PLAN** through
+  `build_topic_plan.parse()`.
+- **Suggested URLs are mostly start or search pages**, for example sba.gov/business-guide, investopedia `search?q=`,
+  plato contents, hal.science/ and ourworldindata.org/. Article and PDF links come from the searches and from
+  searching within those pages. That is the Web Researcher's job.
+- **Many subtopics have no PDF source.** "No PDFs" is a normal result.
+- **The Background link can be off-topic**, for example an "OpenAI rogue agent breach" page for "AI agent consultation
+  business". It is treated like any other page and judged.
+- **Every subtopic often gets the same 3 sites** (lesson 30). When all of a subtopic's calls find nothing, code adds
+  one general search.
+
+## The squad: names, jobs, outputs
+
+| Member (id) | What it is | Its one job | Its output |
+|---|---|---|---|
+| **Research Squad Lead** (`research-squad-lead`, kept) | model, no tools | Reads the code-built **PLAN REVIEW** and **progress table**. Sends one task at a time, copied from its prompt with the ids filled in. Retries a gap once. Finishes. | Its tasks, and a final **ABSTRACT**: what failed and why |
+| **Web Researcher** (`discovery-agent`, name kept, rebuilt) | model + tools | For **one subtopic per task**: works through the search results Novous already ran for it and through its suggested URLs. Opens pages, searches within start and search pages, follows links to articles and downloads, and runs its own extra searches when the planned ones found nothing. | **WEB RESULTS** lines, accepted by `check_web_results` |
+| **PDF Reader** (`document-processing-agent`, name kept, rebuilt) | model + tools | For **one subtopic per task**: downloads and opens the PDFs waiting for it, searches inside each one for the subtopic's phrase and key terms, and reads the matching pages. Reports scans, password-protected files and files that are too large. | **PDF RESULTS** lines, accepted by `check_pdf_results` |
+| **Evidence Summarizer** (`analysis-agent`, name kept, rebuilt) | model + check tool | For **one subtopic per task**: reads only the accepted web and PDF results, judges which are relevant and credible, and summarizes each useful source in its own words with one exact quote. Names a gap when nothing is useful. | **NOTES**, accepted by `check_evidence_notes` |
+| **Report Writer** (`research-report-writer`, new micro agent of the Lead, role `editor`) | micro agent, 4k context | At finish, for **one subtopic at a time**: turns that subtopic's accepted notes into a readable report section, with every fact followed by its URL. Python refuses any link or number that the notes lack. Code joins the sections. | **RESEARCH REPORT** sections |
+| Retired to `library/squads/research-squad/_retired/` | | `extraction-agent` and `verification-agent`; the micro checkers `research-tool-check`, `research-search-check`, `research-evidence-check` and `research-query-rephraser` | |
+
+### Output formats (fixed lines, so code can check them, as Topic Explorer's tools do)
+
+```text
+WEB RESULTS S1.1 "AI agent consultation business model"
+PAGE W1 https://www.sba.gov/business-guide/plan-your-business/write-your-business-plan | Write your business plan | 2,412 chars | "exact passage"
+PAGE W2 https://www.investopedia.com/terms/b/business-model.asp | Business Model | 2,500 chars | "exact passage"
+PDF https://www.sba.gov/sites/…/business-plan-guide.pdf | found on W1, link "Download the guide"
+NOTHING https://www.sba.gov/business-guide | start page: no link about the phrase
+NOTHING call 3 (site:ftc.gov) | the search returned no results
+
+PDF RESULTS S1.1
+DOC D1 https://www.ftc.gov/…/ai-guidance.pdf | Keep your AI claims in check | 14 pages | p.3 "exact passage" | p.7 "exact passage"
+NOTHING https://…/scan.pdf | the PDF has no text layer (it may be a scan)
+
+NOTES S1.1
+NOTE W1 | R1 | SBA says a business plan should cover services, market and funding | "exact words from W1"
+NOTE D1 p.3 | R1 | The FTC warns firms not to overstate what AI agents can do | "exact words from D1 page 3"
+GAP none
+
+RESEARCH REPORT: AI agent consultation business (plan tr_222d…)
+ABSTRACT (Lead): 24 planned searches ran; 9 found links. S1.2 and S2.3 found nothing usable. 2 PDFs could not be read (a scan, HTTP 403). …
+FINDINGS
+R1 A business model that provides services and advice related to AI agents…
+  S1.1 business model analysis: <the Report Writer's section, each fact followed by its URL>
+SOURCES  [W1] Write your business plan, https://www.sba.gov/…   [D1] Keep your AI claims in check, https://www.ftc.gov/…
+COVERAGE S1.1: 4 of 4 calls, 3 pages, 1 PDF, 5 notes | S1.2: GAP (4 of 4 calls and a general search, 2 pages, none relevant)
+```
+
+### How the Lead evaluates and dispatches
+
+Code builds two sections in the Lead's state. This extends `lead_section` in `orchestration/logic_topic_plan.py`.
+- **PLAN REVIEW.** Topic, readings and subtopics; calls per subtopic; suggested URLs split into content pages and
+  start/search pages; PDF sources; weak spots, such as the same sites in every subtopic or no general search.
+- **Progress table.** One row per subtopic:
+  `S1.1 searched 4/4 (9 links) | web ✓ 3 pages | PDFs: 1 waiting | notes: –`.
+
+The Lead's rules are fixed and short, in the style of the Topic Explorer Lead, the one that works live:
+1. `discovery-agent`: "Research S1.1 on the web."
+2. When the row shows PDFs waiting, `document-processing-agent`: "Read the PDFs for S1.1."
+3. When the row shows at least one accepted source, `analysis-agent`: "Summarize the evidence for S1.1."
+4. When a subtopic found nothing, send it once more: "Research S1.2 on the web; the planned searches found nothing,
+   so search it your own way." After that it is a gap.
+5. When every subtopic has notes or is a gap, finish. The final answer is only the **ABSTRACT** of the failures and
+   problems. Novous then runs the Report Writer and assembles the RESEARCH REPORT.
+
+## Implementation
+
+**0. Copy of this plan.** The first thing after approval is a copy of this plan at
+`app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md`. It gets the progress checklist at the end of this file, and the
+checklist is ticked after each phase so a later session can carry on from it. Keep the two copies the same, as with
+the prep doc.
+
+**A. Tools** (`tools/web_tools.py`, reusing `_fetch_page`, `_page_text`, `_pdf_read` and `_store_found`)
+- `page_links(url, contains)`: the links on a page (text, URL, and whether each is a page, a PDF or a download),
+  filtered by words.
+- `find_in_page(url, terms)`: the passages of a page's **whole** text that contain the terms, not only the first
+  2,500 characters.
+- `open_pdf(url)`: downloads the PDF (25 MB at most) and stores it. Returns its id, title, page count, whether it has
+  a text layer, and the first page. Needs a page-aware `_pdf_pages()` next to `_pdf_read`.
+- `find_in_pdf(pdf_id, terms)` and `read_pdf_pages(pdf_id, pages)`.
+
+**B. Check tools** (new `tools/research_checks.py`, in the style of `tools/topic_sources.py`)
+- The three tools are `check_web_results`, `check_pdf_results` and `check_evidence_notes`. Each returns
+  `{ok, problems, next}`.
+- What they check:
+  - every URL, title, page number and quote is in a tool result of this task (for notes: in an accepted result);
+  - every planned URL and call is accounted for, as PAGE or NOTHING;
+  - every subtopic id exists.
+- They read the run's evidence through `tool_results(trace_id)`, imported lazily, as `_store_found` does. A task id is
+  added to the recorded `ToolResult` if one is needed.
+- They use `novous_steps.check_claims` and `normalise` for the quotes.
+
+**C. Engine** (`orchestration/logic_topic_plan.py`, `orchestration/logic_orchestration.py`)
+- **Running the plan's calls.** When a Web Researcher task starts, Novous runs the subtopic's exact calls at the same
+  time through `StepsHost.call_tool`. Each call is recorded with `record_live_tool_result(…, "discovery-agent", …)`
+  and emits `TOOL_CALL_START`/`END` inside the run's telemetry context. When every call comes back empty, one general
+  search of the phrase follows.
+- **What each agent receives.** Code sorts the results: web links go into the agent's task section, and PDF links go
+  to the "PDFs waiting" queue. `_plan_calls_check` is removed, because code runs the calls.
+- **Member sections.** Each member's section is built in code from `pick` and `task_ids`:
+  - Web Researcher: the phrase, reading, exclude and never-use lists, the search results, and the suggested URLs
+    with their labels;
+  - PDF Reader: the queued PDF links;
+  - Summarizer: the accepted results with page excerpts, and artifact ids for `read_artifact`.
+- **Lead state.** The PLAN REVIEW and progress table go into the Lead's state. Coverage is computed from the recorded
+  results (`coverage`, `searches`).
+- **No topic plan.** A plain request becomes a one-subtopic plan `S0`, with general, factual and scholar calls built
+  by `build_topic_plan.assignments`. Plain requests then take the same path.
+- **The report at finish.** A new pipeline key `report_micro` (validated in `squads/logic_squad_folders.py` and
+  `squads/schemas_squads.py`) works like this:
+  - at the Lead's finish, the engine runs that micro agent once per subtopic, on the subtopic's accepted notes;
+  - code assembles the RESEARCH REPORT: ABSTRACT, FINDINGS by reading, SOURCES and COVERAGE;
+  - the report becomes the run's final answer and `last_work`, so the Manager handoff and Save to file get it.
+
+**D. Squad files** (`library/squads/research-squad/`)
+- **Rewrite the four prompts:** `discovery-agent.yaml`, `document-processing-agent.yaml`, `analysis-agent.yaml` and
+  `research-squad-lead.md`.
+  - There is no "BLOCKED" ending. A result is fixed lines, and NOTHING lines need a tool's reason.
+  - Each agent has `require_tool_call`, its own check tool, and a reminder to call that check tool until it returns
+    `ok: true`.
+- **Add two micro agents** to `micro/`:
+  - `research-results-check`: a checker decided in Python with `pass_when`, like `topic-plan-check`. It passes when the
+    member's check tool returned `ok: true` this turn.
+  - `research-report-writer`: an editor.
+- **Change `squad.json`:**
+  - members are the Lead plus the 3 agents;
+  - edges: START → discovery; discovery → PDF / analysis / discovery / FINISH; PDF → analysis / PDF; analysis →
+    discovery / FINISH;
+  - `topic_plan_calls` stays on `discovery-agent`;
+  - micro: `research-results-check` on all 3 agents, and `report_micro: research-report-writer`;
+  - limits: `max_cycles` 40 and `run_timeout_s` 5400, because one subtopic per task means more tasks.
+- **Retire the old files.** Move them to `_retired/`, and confirm that the folder loader ignores that subfolder.
+
+**E. Tests**
+- **New `tests/test_research_pipeline.py`**, with fake tools:
+  - pre-run: every call of the picked subtopic runs; the general fallback runs when all calls are empty; never-use
+    links are dropped; PDFs go to the queue;
+  - the new page and PDF tools, using a small PDF made with PyMuPDF;
+  - each check tool rejects a wrong quote, an unknown URL, an unknown subtopic and an unaccounted planned URL;
+  - the report assembly and the editor's link rule;
+  - the `S0` path for a request with no plan;
+  - `_retired/` is ignored.
+- **Update** `tests/test_topic_plan_input.py`, `tests/test_research_evidence.py` and `tests/test_research_search.py`.
+
+**F. Docs and memory**
+- `Novous6_AI_Application_Guide.md`: the section "From plan to research".
+- `Novous6_Test_Results_and_Lessons.md`: a new entry and lesson.
+- `novous_steps/README_novous_steps.md` and `micro_agents/README_micro_agents.md`: `report_micro`.
+- The prep doc: mark both copies superseded.
+- The memory note `topic-explorer-plans-only`: change "proposed fix" to the approved design.
+
+**Order of work:** in phases, each of which ends with its tests passing, so the work can stop between any two
+phases and nothing is left broken (see the progress checklist). `server.py` runs with reload, so edit `.py` files
+only while no live run is going. Nothing is committed unless you ask.
+
+**Constraints kept:**
+- Topic Explorer never searches.
+- The Lead splits the plan by subtopic ids.
+- Plans arrive by run id, by the picker and by the Manager chain.
+- Plain requests keep working.
+- `parse()` and the plan's text format are unchanged.
+
+## Verification
+
+- `python -m pytest tests/test_research_pipeline.py tests/test_topic_plan_input.py tests/test_research_evidence.py
+  tests/test_research_search.py tests/test_topic_explorer.py -q`, plus `Novous5-misc/tests/test_micro_agents.py` and
+  `Novous5-misc/tests/test_novous_steps.py`.
+- **A live run from the Orchestrator Manager with plan `tr_222d694da567463081e1e376b174123a`.** It passes when:
+  - all 24 planned calls appear as `TOOL_CALL_END` events under `discovery-agent`;
+  - the Web Researcher uses `page_links` or `find_in_page` on at least one start page;
+  - PDFs are opened and searched;
+  - every member's lines are accepted by its check tool;
+  - the final answer is ABSTRACT, then FINDINGS with URLs, then SOURCES, then COVERAGE;
+  - weak subtopics show as GAP lines rather than as a blocked run.
+- **A live plain request with no plan** ("research the history of solar panels") reaches a report through `S0`.
+
+## Decisions after Phase 1 (2026-12-12, built in Phase 2)
+
+**1. At most 3 to 5 PDFs per subtopic.**
+- The PDF queue of one subtopic holds at most `max_pdfs_per_subtopic` PDFs: a new key on the
+  `document-processing-agent` node in `squad.json`, from 3 to 5, default 4.
+- **The order slots are filled:** the plan's own PDF sources first (its PDF suggested URLs and the results of its
+  `filetype:pdf` calls), then the PDF links the Web Researcher found on pages, in the order they were found.
+- PDFs over the cap are not opened. They are listed in the progress table and under COVERAGE as "not read (over the
+  cap of N)", so the report says what was left out.
+
+**2. Every PDF that is downloaded is saved in the file manager's folder.**
+- **Who saves it:** `open_pdf` saves each PDF it opens successfully during a squad run. The PDF Reader cannot skip
+  it, because code does it as part of opening (lesson 27). Its result gains `saved_to`, the path inside the file
+  manager.
+- **Where:** the file manager's active root (`file_backend.workspace_root()`, the folder it points at), under
+  `research_pdfs/<topic>_<date>/<subtopic>_<title>.pdf`. For example
+  `research_pdfs/ai-agent-consultation-business_2026-12-12/S1.1_keep-your-ai-claims-in-check.pdf`.
+  - Names are slugs: lower case, hyphens, at most about 60 characters each.
+  - The topic and subtopic come from the task brief, which gains `topic`.
+  - Without a brief: `research_pdfs/unsorted_<date>/<title>.pdf`.
+  - **Never overwritten:** a name already taken gets `-2`, `-3`, and so on, as Save to file does in `squad_reports/`.
+  - The same PDF opened twice in one run is saved once.
+- **How:** a small `write_bytes(relative_path, data)` beside `write_file` in `file_manager/logic_file_manager.py`
+  (today's `write_file` writes text only). It uses `resolve_workspace_path`, so it cannot write outside the folder.
+  `web_tools` imports `file_manager.interface_file_manager` lazily. A failure to save never stops the PDF from being
+  read; `save_error` says why.
+- **Where it shows up:** the accepted DOC lines and the report's SOURCES give each PDF's saved path next to its URL.
+- **Tests:** a PDF is saved under the expected name in a temporary root; nothing is overwritten; a PDF opened twice
+  is saved once; a save failure still returns the PDF's text.
+
+## Progress checklist (copied to app_documentation; ticked after each phase)
+
+| Phase | Work | Stops safely? | Status |
+|---|---|---|---|
+| 0 | Copy this plan to `app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md` | yes | done 2026-12-12 |
+| 1 | A + B: page and PDF tools, check tools, and their unit tests. The squad's behaviour does not change yet. | yes | done 2026-12-12 |
+| 2 | C: engine. Novous runs the plan's calls, member sections, PLAN REVIEW and progress table, the `S0` path, `report_micro`, the PDF cap, and saving PDFs to the file manager. Tests updated. | yes, old squad still loads | not started |
+| 3 | D: squad files. New prompts, micro agents, `squad.json`, old files moved to `_retired/`. Full test suite. | yes | not started |
+| 4 | E + F: remaining tests, docs and memory | yes | not started |
+| 5 | Live runs: plan `tr_222d…`, and a plain request | yes | not started |
+
+## Build notes (kept up to date as phases finish)
+
+**Phase 1 (done 2026-12-12)**
+- `tools/web_tools.py` section 2b: `page_links`, `find_in_page`, `open_pdf`, `find_in_pdf`, `read_pdf_pages`. Each
+  document is fetched once into a small cache keyed by the link given (`_doc_cache`, 16 documents) and stored
+  once per squad run as an artifact. New helpers: `_pdf_pages` (page by page) and `_pdf_title` (shared with `_pdf_read`).
+- **Change from the plan:** the PDF tools take the PDF's **url**, not a `pdf_id`, so a small model never has to
+  carry an id between calls.
+- `tools/research_checks.py`: `check_web_results`, `check_pdf_results` and `check_evidence_notes`, built on plain
+  functions (`check_web_lines`, `check_pdf_lines`, `check_note_lines`, `accepted_sources`, `accepted_notes`,
+  `build_evidence`, `task_results`) that Phase 2 reuses. They read the run through `tool_results`, now exported by
+  `orchestration/interface_orchestration.py`.
+- **What Phase 2 must provide:** when it hands a member a task, Novous records a tool result named
+  `research_task_brief`, attributed to that member, whose content is JSON
+  `{topic, subtopic, phrase, reading, urls: [{url, label}], pdfs: [{url, found_on}], never_use: [domain]}`
+  (`topic` was added for naming saved PDFs; see Decisions after Phase 1). The checks treat
+  everything after the member's latest brief as "this task". Source ids for the summarizer come from
+  `accepted_sources(results, subtopic)`: W1, W2, ... and D1, D2, ... in order of acceptance.
+- Tool wording for prompts was added to `tools/data/tool_prompts.json`.
+- **Novous's docstring tools.** Novous reads each tool's arguments, allowed values and `Returns JSON` shape from its
+  docstring and signature (`novous_steps.tool_spec`), checks real calls against them (`check_input`,
+  `check_output`), and builds the agent's "## Available Tools" section from the catalog: the one-line wording in
+  `tool_prompts.json` plus each argument's description from the function's `parameter_descriptions`. Every new
+  tool has all three; `test_novous_reads_every_new_tools_docstring_and_arguments` and
+  `test_the_new_tools_outputs_match_their_docstrings` keep them in step.
+  **Rule for later phases:** any field a tool adds, such as `saved_to?` and `save_error?` on `open_pdf` in Phase 2,
+  goes into its docstring's `Returns JSON` shape (optional fields end in `?`), and any new argument gets a
+  `parameter_descriptions` entry and a `tool_prompts.json` line in the same change.
+- Tests: `tests/test_research_pipeline.py` (19 tests). Full suite: 137 passed and 2 failed. The 2 failures were there
+  before this work: `tests/test_topic_explorer.py::test_no_member_can_search_or_read_pages` (the Topic Explorer
+  members now have `ask_micro_agent`) and `::test_lead_finishes_as_soon_as_the_plan_is_built` (the Lead prompt's
+  wording changed).

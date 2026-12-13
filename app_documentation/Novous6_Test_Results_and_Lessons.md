@@ -18,6 +18,34 @@ Use this format:
 - Notes:
 ```
 
+### 2026-12-10 — Research Squad receives the TOPIC PLAN (phase 2)
+- Command: `python -m pytest tests -q`
+- Result: 120 passed. That includes 23 new tests in `tests/test_topic_plan_input.py` and the updated routing
+  test in `tests/test_research_evidence.py`.
+- Command: `python -m pytest tests E:/Novous5-misc/tests -q -p no:cacheprovider`
+- Result: 996 passed, 4 failed, 1 skipped. The 4 failures are the known ones (lesson 12):
+  - the load-sensitive Manager test, which passes alone (85 of 85 Manager, Lead and squad-folder tests);
+  - the skills library list;
+  - `html-components`;
+  - `test_closing_the_stream_kills_the_process`.
+- Command: `node --test E:/Novous5-misc/tests/test_*.mjs`
+- Result: 104 passed.
+- Live run 1, Manager `tr_a80e36587ad84a2ab184ca43f6cdbba1`: request "Research the topic in the chosen topic
+  plan.", with `topic_plan_run` = `tr_222d694da567463081e1e376b174123a`. It ended incomplete.
+  - The Manager was told a plan was given and sent research-squad first.
+  - The squad loaded the plan (6 subtopics, 24 calls). The Lead split it on its own ("Search S1.1 and S1.2
+    from the topic plan."), and discovery got exactly those subtopics' calls and URLs.
+  - Every search link was a relative `/go/v1/…` redirect, so scrape_urls read nothing.
+  - Discovery ran 1 of its 8 calls before reporting no usable sources. The rephrasing retry then replaced the
+    plan with reworded topics that drifted off it.
+  - The Manager re-planned with Topic Explorer. The second Research Squad run loaded that plan from the
+    Manager's handoff.
+- Fixes, then live run 2, Manager `tr_437a4477a6b344a5a493c7437c24158c`. It ended incomplete (lesson 31).
+  - Relative links: gone, and absolute sba.gov URLs were scraped with text.
+  - The new call check fired as designed ("did not run 7 of their 8 planned calls"). The count of calls not
+    yet run fell from 5 to 3 across tasks, and one task ran 9 searches for S2.1–S2.3.
+  - Discovery still ran only 1 or 2 calls in most turns, and the micro checkers failed most replies.
+
 ### 2026-12-10 — Topic Explorer, planning-only rebuild
 - Command: `python -m pytest tests\test_topic_explorer.py -q`
 - Result: passed, 63 tests, after the Lead's finish fix (lesson 28).
@@ -447,3 +475,35 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       categories and plain phrases need rules over the whole plan.
     - **Status:** open. Proposed: require at least 2 categories across the subtopics, and reject a phrase
       that repeats the anchor's words. Not changed without the user's approval.
+
+31. **A plan handed over in full still needs a member that can carry it out.**
+    - **Seen in:** the first Research Squad runs with a TOPIC PLAN (2026-12-10): Manager runs
+      `tr_a80e36587ad84a2ab184ca43f6cdbba1` and `tr_437a4477a6b344a5a493c7437c24158c`. The hand-off worked:
+      - the plan was loaded from the picker's run and from the Manager's handoff;
+      - the Lead split it by subtopic id;
+      - discovery received the exact calls.
+
+      The research still ended blocked:
+      - The search tool returned relative `/go/v1/…` links that no reader can open.
+      - Discovery (qwen2.5-coder:14b) usually ran 1 or 2 of its 6 to 8 calls, then reported no usable sources.
+      - The automatic rephrasing retry swapped the plan for reworded topics.
+      - The micro checkers failed most replies, for example "No non-empty scrape_urls page was recorded in
+        this turn", or for quotes.
+      - The plan's `site:` searches on sba.gov, investopedia.com and ftc.gov are mostly empty for such phrases
+        (lesson 30).
+    - **Lesson:**
+      - Giving a small model the exact calls does not make it run them. Check in code what it ran.
+      - A search result must be usable, not only present: check that links are absolute.
+      - Automatic helpers that replace the task must defer to a plan the run was given.
+    - **Status:** partly addressed 2026-12-10:
+      - Search drops relative links and tries the next backend (`tests/test_research_search.py`).
+      - "No usable sources" with untried plan calls fails the task with the calls not run, and the Lead resends
+        them.
+      - The rephrasing retry waits until the plan is searched.
+      - The Lead is told not to finish while subtopics and discovery tasks remain.
+    - **Still open:** discovery's low call count and the checkers' rejections. Options, not chosen without the
+      user:
+      - Novous runs each task's exact calls in code and discovery judges and reads the results;
+      - a lower `topic_plan_calls`, so each task carries one subtopic;
+      - a stronger model for discovery;
+      - lesson 30's whole-plan rules, so plans choose sources that have content.

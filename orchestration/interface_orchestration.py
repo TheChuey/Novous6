@@ -8,6 +8,8 @@ Public API for other components:
     Hosts               skills_host, SkillsHost, micro_host, steps_host, subagent_runner
     Knowledge           rag_retriever, RAG_RETRIEVER_ID
     Telemetry           telemetry_bus, codebuilder_run_state, MAX_EDITOR_CONTENT_BYTES
+    Evidence            tool_results(trace_id): what every tool returned in a squad run (the Research
+                        Squad's check tools read it)
 """
 
 from fastapi import APIRouter, Header, HTTPException
@@ -36,7 +38,9 @@ from orchestration.logic_orchestration import (
     steps_host,
     subagent_runner,
     telemetry_bus,
+    tool_results,
 )
+from orchestration import logic_topic_plan as topic_plans
 from orchestration.logic_manager import (
     MANAGER_ID,
     ManagerInvalid,
@@ -61,7 +65,7 @@ __all__ = ["CODE_SQUAD_ID", "LEAD_NOVOUS_STEPS", "MANAGER_ID", "MAX_EDITOR_CONTE
            "RAG_RETRIEVER_ID", "LeadPattern", "ManagerPattern", "RunCapacityError", "SequentialPattern",
            "SkillsHost", "codebuilder_run_state", "manager_definition", "manager_runs", "micro_host",
            "pipeline_registry", "rag_retriever", "router", "run_results", "run_service", "skills_host",
-           "squad_registry", "steps_host", "subagent_runner", "telemetry_bus"]
+           "squad_registry", "steps_host", "subagent_runner", "telemetry_bus", "tool_results"]
 
 router = APIRouter(prefix="/api/orchestration", tags=["Orchestration"])
 
@@ -173,6 +177,13 @@ def save_manager(request: ManagerSave):
 @router.get("/manager/template")
 def get_manager_template():
     return {"template": manager_definition.template()}
+
+
+@router.get("/topic-plans")
+def list_topic_plans():
+    """Successful Topic Explorer runs whose TOPIC PLAN can be read, newest first: the Orchestrator Manager's
+    picker sends the chosen run as parameters.topic_plan_run."""
+    return {"plans": topic_plans.list_plans()}
 
 
 @router.post("/manager/run/start")

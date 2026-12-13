@@ -88,6 +88,11 @@ export function renderOrchestratorManager(container, payload = null) {
             <label for="om-request"><strong>Request for the Manager</strong></label>
             <textarea id="om-request" class="form-input" data-role="request" rows="3" maxlength="20000"
               placeholder="What should the squads do? The Manager splits the work between them."></textarea>
+            <label for="om-topic-plan"><strong>Topic plan</strong>
+              <span class="small text-muted">(optional) a Topic Explorer run's plan for the Research Squad to search</span></label>
+            <select id="om-topic-plan" class="form-input" data-role="topic-plan">
+              <option value="">None: Topic Explorer plans the topic first</option>
+            </select>
             <div class="om-run-actions">
               <button type="button" class="btn btn-primary" data-act="run">▶ Run</button>
               <button type="button" class="btn" data-act="open-run" hidden>Open live view</button>
@@ -145,19 +150,30 @@ export function renderOrchestratorManager(container, payload = null) {
   }
 
   async function load() {
-    const [described, models, template] = await Promise.all([
+    const [described, models, template, plans] = await Promise.all([
       Api.getManager(),
       Api.getModels().catch(() => ({})),
       Api.getManagerTemplate().catch(() => ({ template: '' })),
+      Api.listTopicPlans().catch(() => ({ plans: [] })),
     ]);
     state.models = (models.models || []).filter(model => !/embed/i.test(model));
     state.template = template.template || '';
+    renderTopicPlans(plans.plans || []);
     if (payload?.squadId) state.selection = { type: 'node', id: payload.squadId };
     apply(described);
     if (!described.exists) say('Set up the Manager: add squads, connect them, load the prompt template, then Save.');
   }
 
   // --- Rendering -----------------------------------------------------------------------------
+
+  /** The Topic plan picker: successful Topic Explorer runs, newest first; the chosen one goes with the run. */
+  function renderTopicPlans(plans) {
+    const select = $('topic-plan');
+    const when = iso => (iso ? new Date(iso).toLocaleString() : '');
+    select.innerHTML = '<option value="">None: Topic Explorer plans the topic first</option>' + plans.map(plan =>
+      `<option value="${esc(plan.run_id)}" title="${esc(plan.query)}">${esc(plan.topic)} (${plan.subtopics} subtopics, `
+      + `${plan.calls} calls) · ${esc(when(plan.finished_at))} · ${esc(plan.run_id)}</option>`).join('');
+  }
 
   function renderAll() {
     renderSquads();
@@ -481,13 +497,14 @@ export function renderOrchestratorManager(container, payload = null) {
   }
 
   async function run() {
-    const query = $('request').value.trim();
+    const topicPlan = $('topic-plan').value;
+    const query = $('request').value.trim() || (topicPlan ? 'Research the topic in the chosen topic plan.' : '');
     if (!query) { runStatus('Write a request first.'); return; }
     if (dirty()) { runStatus('Save the Manager first: a run uses the saved Manager.'); return; }
     const problems = checkManager(state.draft, state.squads);
     if (problems.length) { renderProblems(problems); runStatus('Fix the problems above first.'); return; }
     try {
-      const started = await Api.startManagerRun(query);
+      const started = await Api.startManagerRun(query, topicPlan ? { topic_plan_run: topicPlan } : {});
       state.run = { traceId: started.trace_id, timer: null };
       $('run-result').replaceChildren();
       showRunButtons(true);

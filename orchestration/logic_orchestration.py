@@ -51,6 +51,7 @@ from micro_agents import interface_micro_agents as micro_agents
 from squad_skills import interface_squad_skills as squad_skills
 from modelProfiles.interface_modelProfiles import model_profiles
 from core_engine.interface_core_engine import AgentProfile
+from orchestration import logic_topic_plan as topic_plans
 from orchestration.schemas_orchestration import (
     CodeSquadRunContext,
     OrchestrationRequest,
@@ -3711,6 +3712,8 @@ LEAD_CAPS = {
     "objective": 2000, "latest": 3000, "earlier_each": 400, "earlier_total": 4000, "notes": 1500,
     "assessment": 600, "task": 2000, "expected_output": 1000, "note": 500,
     "final_each": 3000, "final_total": 12000, "task_notes": 4000,
+    # The results of several topic-plan member tasks in a row, handed to the next member together.
+    "merged_input": 8000,
     "last_work": 200_000,  # the squad's deliverable in its run result, which the Manager hands on
 }
 LEAD_DECISION_FIELDS = ("assessment", "action", "agent", "task", "expected_output", "outcome", "note")
@@ -3822,6 +3825,15 @@ class _LeadState:
         self.knowledge_branch = str(squad.get("knowledge_branch") or "")
         self.squad_objective = str(squad.get("objective") or "")  # squad.json's objective (save-file reads it)
         self.knowledge_text: str | None = None  # the branches, listed once per run (knowledge_section)
+        # Topic Explorer's TOPIC PLAN (logic_topic_plan): the member whose node has topic_plan_calls receives
+        # it, that many calls per task; LeadPattern.load_topic_plan fills in the plan when the run has one.
+        self.topic_plan_member = next((agent for agent, node in self.nodes.items()
+                                       if node.get(topic_plans.NODE_KEY)), "")
+        self.topic_plan_budget = int(self.nodes.get(self.topic_plan_member, {}).get(topic_plans.NODE_KEY) or 0)
+        self.topic_plan: dict[str, Any] | None = None
+        self.topic_plan_source = ""
+        self.topic_plan_problem = ""
+        self.merged_inputs: dict[str, str] = {}  # "T1,T2" -> artifact id of those results joined
 
         meta, body = subagent_runner.load_agent(self.lead)
         profile = subagent_runner._build_profile(self.lead, meta, body)
@@ -3929,6 +3941,7 @@ class LeadPattern(BasePattern):
             if squad is None:
                 raise ValueError("A Lead run needs a registered squad.")
             state = _LeadState(run, squad, self.pipeline_for(squad))
+            self.load_topic_plan(state)
             if any(isinstance(entry, str) for entries in state.micro.values() for entry in entries):
                 ACTIVE_MICRO[run.trace_id] = {"squad_id": state.squad_id, "micro": state.micro, "asked": {},
                                               "task": {}, "evidence_at": {}}
@@ -4064,6 +4077,10 @@ class LeadPattern(BasePattern):
         strategies = ("synonyms", "use-case", "industry")
         if not micro_id or count >= len(strategies) or agent not in state.allowed_next():
             return None, ""
+        if getattr(state, "topic_plan", None) and agent == state.topic_plan_member and any(
+                "" in item["done"] for item in self.topic_plan_coverage(state).values()):
+            # The plan still has calls to run: the Lead sends its next subtopics rather than a reworded topic.
+            return None, ""
         state.search_retries[agent] = count + 1
         queries = [q for task in state.tasks if task["agent"] == agent for q in task.get("search_queries", [])]
         definition = micro_host.definitions(state.squad_id or None).get(micro_id)
@@ -4071,8 +4088,10 @@ class LeadPattern(BasePattern):
                 or definition.commands != ["rephrase_query"]:
             return None, f"Search retry micro agent '{micro_id}' is missing or is not the query rephrase worker."
         strategy = strategies[count]
-        host = _SearchRetryMicroHost(micro_host, state.run.trace_id, agent, state.objective, strategy, queries)
-        task = (f"Original topic: {state.objective}\nStrategy: {strategy}\n"
+        # With a topic plan the request may only name its run ("Research tr_…"): the plan's topic is the topic.
+        topic = (getattr(state, "topic_plan", None) or {}).get("topic") or state.objective
+        host = _SearchRetryMicroHost(micro_host, state.run.trace_id, agent, topic, strategy, queries)
+        task = (f"Original topic: {topic}\nStrategy: {strategy}\n"
                 f"Previously searched phrases (JSON): {json.dumps(queries, ensure_ascii=False)}\n"
                 "Propose one distinct search query preserving the original topic.")
         items = micro_agents.items_for(definition, "", task=task)
@@ -4303,8 +4322,10 @@ class LeadPattern(BasePattern):
             notes = "[earlier notes truncated] " + notes[-LEAD_CAPS["notes"]:]
         elapsed, timeout = int(state.elapsed() // 60), int(state.limits["run_timeout_s"] // 60)
         manager = self.manager_section(state)
+        plan = self.topic_plan_lead_section(state)
         return [
             ("Objective", _lead_cap(state.objective, LEAD_CAPS["objective"])),
+            *([("Topic plan", plan)] if plan else []),
             *([("From the Manager", manager)] if manager else []),
             ("Pipeline position", "\n".join(lines)),
             ("Squad agents", "\n".join(table)),
@@ -4449,6 +4470,10 @@ class LeadPattern(BasePattern):
             output, error = self._run_task(state, task, previous)
         if state.nodes.get(agent, {}).get("search_retry_micro"):
             error = self._search_retry_evidence(task, error, tool_results(run.trace_id)[marks["evidence"]:])
+        if agent == getattr(state, "topic_plan_member", ""):
+            # The searches this task completed: the topic plan's coverage (which calls already ran) reads them.
+            task["plan_searches"] = topic_plans.searches(tool_results(run.trace_id)[marks["evidence"]:], agent)
+            error = self._plan_calls_check(state, task, error, tool_results(run.trace_id)[marks["evidence"]:])
         notes = self._task_notes(run.trace_id, agent, int(task_entry.get("seq") or 0), output or "")
         task["ended_at"] = _now()
         if error is None:
@@ -4955,13 +4980,21 @@ class LeadPattern(BasePattern):
             (f"Your task ({task['id']}, assigned by the Lead):", task["task"]),
             ("Expected output:", task["expected_output"] or "Not specified; return what the task asks for."),
         ]
-        if previous:
+        plan = LeadPattern.topic_plan_member_section(state, task)
+        if plan:
+            sections.append(("Topic plan for this task:", plan))
+        merged = LeadPattern.merged_member_input(state, task, previous) if previous else None
+        if merged:
+            sections.append(merged)
+        elif previous:
             shown = state.results.get(previous["id"])
             sections.append((f"Input from the previous step ({previous['id']}, {previous['agent']}):",
                              _lead_cap(shown, LEAD_CAPS["latest"])
                              + LeadPattern.rest_line(state, task, shown, state.result_artifacts.get(previous["id"]))))
-        elif LeadPattern.from_manager(state).get("input"):
-            # Until a step of this squad succeeds, its input is the previous squad's result the Manager sent.
+        elif LeadPattern.from_manager(state).get("input") and not (
+                getattr(state, "topic_plan", None) and state.topic_plan_source.startswith(topic_plans.HANDOFF_SOURCE)):
+            # Until a step of this squad succeeds, its input is the previous squad's result the Manager sent
+            # (not when that result is the topic plan: the section above holds it, built from the full text).
             brief = LeadPattern.from_manager(state)
             full, copy_id = LeadPattern.manager_input_copy(state, task)
             sections.append((f"Input from the previous squad ({brief.get('input_from') or 'an earlier squad'}), "
@@ -4998,6 +5031,114 @@ class LeadPattern(BasePattern):
         sections.append(("Instructions:", "Work only on this task. Reply with your result itself, the full content, "
                                           "not a function call; Novous saves it for the Lead."))
         return sections
+
+    # --- Topic plan (logic_topic_plan): Topic Explorer's plan for the member that searches ---------
+
+    @staticmethod
+    def load_topic_plan(state: _LeadState) -> None:
+        """For a squad with a topic-plan member: the plan this run names (the Manager's handoff, the picker's
+        run, a run id or a plan text in the request), loaded once. A plan that cannot be loaded is reported to
+        the Lead and the scratchpad; the run goes on without it."""
+        member = getattr(state, "topic_plan_member", "")
+        if not member:
+            return
+        run = state.run
+        plan, source, problem = topic_plans.resolve(run.request.user_query, run.request.parameters,
+                                                    LeadPattern.from_manager(state))
+        state.topic_plan, state.topic_plan_source, state.topic_plan_problem = plan, source, problem
+        if plan is not None:
+            text = (f"Topic plan loaded from {source}: \"{plan['topic']}\", {len(plan['subtopics'])} subtopics, "
+                    f"{topic_plans.calls_total(plan)} exact calls. {member} receives it, about "
+                    f"{state.topic_plan_budget} calls per task.")
+            squad_scratchpad.post(run.trace_id, "orchestrator", "note", "Topic plan", text)
+            run.add_step("orchestrator", "TOPIC_PLAN", "SUCCESS", text)
+        elif problem:
+            squad_scratchpad.post(run.trace_id, "orchestrator", "note", "Topic plan not loaded", problem)
+            run.add_step("orchestrator", "TOPIC_PLAN", "ERROR", "Topic plan not loaded", error_reason=problem)
+
+    @staticmethod
+    def topic_plan_coverage(state: _LeadState) -> dict[str, dict[str, Any]]:
+        """Which of the plan's calls already ran: the completed searches of the member's tasks that succeeded or
+        reported no usable sources (a task a checker failed must search again: its reply needs the evidence)."""
+        member = state.topic_plan_member
+        done = {task["id"]: task.get("plan_searches") or [] for task in state.tasks
+                if task["agent"] == member and (task["status"] == "done" or task.get("plan_counted")
+                                                or task.get("search_retry_eligible"))}
+        return topic_plans.coverage(state.topic_plan, done)
+
+    @staticmethod
+    def _plan_calls_check(state: _LeadState, task: dict[str, Any], error: Exception | None,
+                          evidence: tuple) -> Exception | None:
+        """After a topic-plan member's task: its completed searches count as run when it succeeded or found no
+        usable sources. "No usable sources" while calls of its subtopics were never tried is not accepted: the
+        task fails with those calls, so the Lead sends them again (and no reworded retry starts)."""
+        blocked = isinstance(error, MemberBlocked) and str(error).startswith("BLOCKED: NO_USABLE_SOURCES")
+        task["plan_counted"] = error is None or blocked
+        if not blocked or not getattr(state, "topic_plan", None) or not task.get("topic_subtopics"):
+            return error
+        tried = topic_plans.searches(evidence, task["agent"], completed=False)
+        missing = topic_plans.unrun_calls(state.topic_plan, task["topic_subtopics"],
+                                          LeadPattern.topic_plan_coverage(state), tried)
+        if not missing:
+            return error
+        task["search_retry_eligible"] = False
+        planned = sum(len(sub["calls"]) for sub in state.topic_plan["subtopics"] if sub["id"] in task["topic_subtopics"])
+        return RuntimeError(
+            f"{task['agent']} reported no usable sources for {', '.join(task['topic_subtopics'])} but did not run "
+            f"{len(missing)} of their {planned} planned calls. Send it these subtopics again; Novous marks the calls "
+            "already run. Not run:\n" + "\n".join(f"- {text}" for text in missing))
+
+    @staticmethod
+    def topic_plan_lead_section(state: _LeadState) -> str:
+        if getattr(state, "topic_plan", None):
+            member = state.topic_plan_member
+            return topic_plans.lead_section(state.topic_plan, LeadPattern.topic_plan_coverage(state),
+                                            state.topic_plan_budget, member, state.topic_plan_source,
+                                            (state.calls(member), state.max_calls(member)))
+        problem = getattr(state, "topic_plan_problem", "")
+        return f"Not loaded: {problem} The squad works from the objective alone." if problem else ""
+
+    @staticmethod
+    def topic_plan_member_section(state: _LeadState, task: dict[str, Any]) -> str:
+        """For the topic-plan member: the subtopics of this task with their exact calls and suggested URLs. An
+        automatic search retry names its own query, so it gets none."""
+        plan = getattr(state, "topic_plan", None)
+        if not plan or task["agent"] != state.topic_plan_member or task.get("retry_query"):
+            return ""
+        cover = LeadPattern.topic_plan_coverage(state)
+        picked, why = topic_plans.pick(plan, topic_plans.task_ids(task["task"], plan), cover, state.topic_plan_budget)
+        task["topic_subtopics"] = picked
+        return topic_plans.member_section(plan, picked, why, cover, state.topic_plan_source)
+
+    @staticmethod
+    def merged_member_input(state: _LeadState, task: dict[str, Any],
+                            previous: dict[str, Any]) -> tuple[str, str] | None:
+        """When the topic-plan member ran several tasks in a row (one per part of the plan) and another member
+        comes next: all of their results, joined, instead of the last one alone; None otherwise."""
+        member = getattr(state, "topic_plan_member", "")
+        if not member or previous["agent"] != member or task["agent"] == member:
+            return None
+        chain = []
+        for earlier in reversed(state.tasks):
+            if earlier is task or earlier["status"] != "done":
+                continue
+            if earlier["agent"] != member:
+                break
+            chain.append(earlier)
+        if len(chain) < 2:
+            return None
+        chain.reverse()
+        ids = [item["id"] for item in chain]
+        text = "\n\n".join(f"### {item['id']} ({', '.join(item.get('topic_subtopics') or []) or 'subtopics not named'})\n"
+                           f"{state.results.get(item['id']) or ''}" for item in chain)
+        key = ",".join(ids)
+        if key not in state.merged_inputs:
+            stored = store_artifact(text, run_id=state.run.trace_id, kind="merged_input", agent=member,
+                                    task_id=task["id"], title=f"Results of {', '.join(ids)} ({member})")
+            state.merged_inputs[key] = stored["artifact_id"] if stored else ""
+        cap = LEAD_CAPS["merged_input"]
+        return (f"Input from the previous steps ({', '.join(ids)}, {member}):",
+                _lead_cap(text, cap) + LeadPattern.rest_line(state, task, text, state.merged_inputs[key] or None, cap))
 
     @staticmethod
     def rest_line(state: _LeadState, task: dict[str, Any], text: Any, artifact_id: str | None,

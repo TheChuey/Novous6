@@ -158,7 +158,12 @@ def test_squad_routing_allows_retry_skip_and_bounded_followup():
     state.position = "verification-agent"
     assert state.finish_allowed()
     assert "discovery-agent" in state.allowed_next()
-    state.tasks.extend([{"agent": "discovery-agent", "status": "failed"}] * 2)
+    # Discovery may run again right after itself: the Lead splits a topic plan over several tasks.
+    state.position = "discovery-agent"
+    assert {"discovery-agent", "extraction-agent"} <= set(state.allowed_next())
+    limit = state.max_calls("discovery-agent")
+    assert limit == 8
+    state.tasks.extend([{"agent": "discovery-agent", "status": "failed"}] * (limit - 2))
     assert "discovery-agent" in state.allowed_next()
     state.tasks.append({"agent": "discovery-agent", "status": "failed"})
     assert "discovery-agent" not in state.allowed_next()

@@ -5,29 +5,35 @@
   "objective": "",
   "manager": "orchestrator-manager",
   "squads": [
-    "literature-review",
-    "webpage-developer-squad"
+    "topic-explorer",
+    "research-squad"
   ],
   "pipeline": {
     "nodes": [
       {
-        "agent": "literature-review"
+        "agent": "topic-explorer",
+        "timeout_s": 1200
       },
       {
-        "agent": "webpage-developer-squad"
+        "agent": "research-squad",
+        "timeout_s": 3600
       }
     ],
     "edges": [
       [
         "START",
-        "literature-review"
+        "topic-explorer"
       ],
       [
-        "literature-review",
-        "webpage-developer-squad"
+        "START",
+        "research-squad"
       ],
       [
-        "webpage-developer-squad",
+        "topic-explorer",
+        "research-squad"
+      ],
+      [
+        "research-squad",
         "FINISH"
       ]
     ],
@@ -41,11 +47,11 @@
         "x": 450,
         "y": 60
       },
-      "literature-review": {
+      "topic-explorer": {
         "x": 260,
-        "y": 290
+        "y": 200
       },
-      "webpage-developer-squad": {
+      "research-squad": {
         "x": 460,
         "y": 290
       },

@@ -86,3 +86,20 @@ def test_search_does_not_hide_backend_error_behind_no_results(monkeypatch):
     out = json.loads(web_tools.internet_Search_URL_finder("topic", "general"))
     assert out["primary_search"]["status"] == "error"
     assert "connection failed" in out["primary_search"]["errors"][0]
+
+
+def test_relative_redirect_links_are_not_results(monkeypatch):
+    """Seen live (2026-12-10): an engine "auto" picked returned "/go/v1/..." links, which scrape_urls cannot read."""
+    calls = []
+
+    class Engine:
+        def text(self, query, max_results, backend):
+            calls.append(backend)
+            if backend == "auto":
+                return [{"title": "AI for small business", "href": "/go/v1/AXc4kyQ_BKDa"}]
+            return [{"title": "AI for small business", "href": "https://www.sba.gov/business-guide/ai"}]
+
+    monkeypatch.setattr(web_tools, "_ddgs", Engine)
+    out = json.loads(web_tools.internet_Search_URL_finder("AI agent consultation site:sba.gov", "general"))
+    assert calls == ["auto", "bing"]
+    assert [item["url"] for item in out["results"]] == ["https://www.sba.gov/business-guide/ai"]

@@ -112,6 +112,8 @@ class PipelineNodeDraft(BaseModel):
     max_calls: Optional[int] = Field(default=None, ge=1, le=20)
     timeout_s: Optional[int] = Field(default=None, ge=10, le=3600)
     search_retry_micro: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    # This member receives Topic Explorer's TOPIC PLAN; the value is how many exact calls one of its tasks runs.
+    topic_plan_calls: Optional[int] = Field(default=None, ge=1, le=40)
 
 
 class PipelineDraft(BaseModel):

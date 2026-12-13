@@ -28,6 +28,9 @@ DRAFT_MAX_BYTES = 2_000_000
 
 # Ranges for per-node settings and run limits a pipeline may override.
 NODE_LIMITS = {"max_calls": (1, 20), "timeout_s": (10, 3600)}
+# The node that receives Topic Explorer's TOPIC PLAN (orchestration/logic_topic_plan.py) and how many of
+# its exact calls one task of that member can run. At most one node; never a Novous step.
+TOPIC_PLAN_KEY, TOPIC_PLAN_CALLS = "topic_plan_calls", (1, 40)
 # Micro agents attached in the diagram (pipeline.micro): up to this many per sub-agent, run in
 # parallel on its turn, and up to this many pairs for the Lead.
 MICRO_PER_MEMBER, MICRO_PAIRS_PER_LEAD = 4, 3
@@ -64,6 +67,8 @@ def normalize_pipeline(raw: dict[str, Any] | None) -> dict[str, Any]:
                     clean[key] = node[key]
             if node.get("search_retry_micro") is not None:
                 clean["search_retry_micro"] = node["search_retry_micro"]
+            if node.get(TOPIC_PLAN_KEY) is not None:
+                clean[TOPIC_PLAN_KEY] = node[TOPIC_PLAN_KEY]
             nodes.append(clean)
         else:
             nodes.append(node)
@@ -152,6 +157,7 @@ def validate_pipeline(pipeline: dict[str, Any], lead: str, members: list[str], m
         return ["The pipeline needs a list of nodes and a list of edges."]
     errors: list[str] = []
     agents: list[str] = []
+    plan_nodes: list[str] = []
     for node in nodes:
         agent = node.get("agent") if isinstance(node, dict) else None
         if not isinstance(agent, str) or not agent:
@@ -170,6 +176,16 @@ def validate_pipeline(pipeline: dict[str, Any], lead: str, members: list[str], m
                 errors.append(f"Node '{agent}': unknown search retry micro agent '{retry}'.")
             elif agent in step_ids:
                 errors.append(f"Node '{agent}': a Novous step cannot use a search retry micro agent.")
+        plan_calls = node.get(TOPIC_PLAN_KEY)
+        if plan_calls is not None:
+            low, high = TOPIC_PLAN_CALLS
+            if not _is_count(plan_calls) or not low <= plan_calls <= high:
+                errors.append(f"Node '{agent}': {TOPIC_PLAN_KEY} must be a whole number from {low} to {high}.")
+            elif agent in step_ids:
+                errors.append(f"Node '{agent}': a Novous step cannot receive the topic plan.")
+            plan_nodes.append(agent)
+    if len(plan_nodes) > 1:
+        errors.append(f"Only one node can receive the topic plan ({TOPIC_PLAN_KEY}): {', '.join(plan_nodes)}.")
     unique = list(dict.fromkeys(agents))
     repeated = [agent for agent in unique if agents.count(agent) > 1]
     if repeated:

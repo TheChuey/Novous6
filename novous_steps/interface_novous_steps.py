@@ -27,7 +27,10 @@ STEPS: dict[str, ModuleType] = {module.STEP_ID: module for module in (build_refe
                                                                       build_topic_plan)}
 
 __all__ = ["POLICY", "STEPS", "BridgeRun", "StepInput", "StepOutput", "ToolCall", "ToolResult", "ToolSpec", "Verdict",
-           "check_claims", "check_expectations", "citable_sources", "citation_problems", "check_tool_call", "evidence_text", "get", "new_facts", "normalise", "ids_of_kind", "run_micro_tool", "run_step", "source_files", "tool_spec"]
+           "check_claims", "check_expectations", "citable_sources", "citation_problems", "check_tool_call", "evidence_text", "get", "new_facts", "normalise", "ids_of_kind", "parse_topic_plan", "run_micro_tool", "run_step", "source_files", "tool_spec"]
+
+# Topic Explorer's TOPIC PLAN text (a run's result, a Manager handoff) read back as data, for the Research Squad.
+parse_topic_plan = build_topic_plan.parse
 
 
 # --- Pipeline steps -----------------------------------------------------------------------------

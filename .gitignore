@@ -11,6 +11,8 @@ app_documentation/*
 !app_documentation/Novous6_Test_Results_and_Lessons.md
 !app_documentation/generate_code_snapshot.py
 !app_documentation/WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md
+!app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md
+!app_documentation/RESEARCH_SQUAD_DISCOVERY_REDESIGN_PREP.md
 code_sandbox/data/saved_suites/results/
 test_agents/
 test_reports/
