@@ -65,6 +65,7 @@ orchestration -> core_engine, novous_steps, micro_agents, squad_skills, modelPro
                  scratchpadMemory; lazy -> squads, codebuilder, tools, file_manager
 squads       -> core_engine, library, novous_steps, squad_skills, orchestration; lazy -> modelProfiles
 skill_verifier -> squad_skills, orchestration
+agent_diagnostics -> core_engine, micro_agents, novous_steps, orchestration, squads
 server.py    -> every interface, and orchestration_engine.interface (its routers and the Run Inspector files)
 
 orchestration_engine/<capability>  imports no Novous component and no other capability
@@ -97,6 +98,7 @@ Two lookups happen at call time on purpose:
 | `tools` | interface, schemas, logic_tools, README, plugins `web_tools.py`, `promoted_tools.py` | `tool_registry`, `workspace_files`, `code_change_preview`, `ask_user_window` |
 | `code_sandbox` | interface, schemas, logic_code_sandbox, logic_tool_drafts, README | `sandbox_env` |
 | `skill_verifier` | interface, schemas, logic, README | `run_cases`, `skill_tests` (route: `POST /api/skills/{name}/test`) |
+| `agent_diagnostics` | interface, schemas, logic, README (+ `data/`) | `diagnostics` and standalone agent diagnostic routes |
 | `editor` | interface, schemas, logic, README | `editor_files` (its `PROJECT_ROOT` is the workspace, `file_manager/workspace/`) |
 | `file_manager` | interface, schemas, logic, README (+ `workspace/`) | `file_backend` |
 | `ragMemory` | interface, schemas, logic (the daemon's REST client), README | knowledge functions, `default_branch`, `start_document_scanner` |

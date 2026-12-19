@@ -161,7 +161,9 @@ def test_squad_checkers_fail_before_model_on_missing_evidence(checker, turn, wor
 
 def test_squad_routing_allows_retry_skip_and_bounded_followup():
     """One subtopic per task: after any member the Lead may send any member (the next subtopic, a retry, the PDFs
-    or the summary) or finish; the Web Researcher has a task for each subtopic and its retry."""
+    or the summary) or finish; the Web Researcher has a task for each subtopic and its retry. While no task has
+    succeeded the run is still at START, so START reaches every member and FINISH too: a failed member is skipped
+    and the next member's work goes on, and a run whose every task failed still ends with its report."""
     squad = json.loads((SQUAD / "squad.json").read_text())
     pipeline = normalize_pipeline(squad["pipeline"])
     state = _LeadState.__new__(_LeadState)
@@ -169,8 +171,8 @@ def test_squad_routing_allows_retry_skip_and_bounded_followup():
     state.nodes = {node["agent"]: node for node in pipeline["nodes"]}
     state.tasks = [{"agent": "discovery-agent", "status": "failed"}]
     state.position = "START"
-    assert state.allowed_next() == ["discovery-agent"] and not state.finish_allowed()
     members = {"discovery-agent", "document-processing-agent", "analysis-agent"}
+    assert set(state.allowed_next()) == members and state.finish_allowed()
     for member in members:
         state.position = member
         assert set(state.allowed_next()) == members and state.finish_allowed()

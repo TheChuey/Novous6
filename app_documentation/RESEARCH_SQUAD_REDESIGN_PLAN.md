@@ -238,7 +238,7 @@ only while no live run is going. Nothing is committed unless you ask.
 | 2 | C: engine. Novous runs the plan's calls, member sections, PLAN REVIEW and progress table, the `S0` path, `report_micro`, the PDF cap, and saving PDFs to the file manager. Tests updated. | yes, old squad still loads | done 2026-12-12 |
 | 3 | D: squad files. New prompts, micro agents, `squad.json`, old files moved to `_retired/`. Full test suite. | yes | done 2026-12-12 |
 | 4 | E + F: remaining tests, docs and memory | yes | done 2026-12-12 |
-| 5 | Live runs: plan `tr_222d…`, and a plain request | yes | not started |
+| 5 | Live runs: plan `tr_222d…`, and a plain request | yes | stopped by the user 2026-12-13 after 5 live runs, none with a useful report; see [RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md](RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md) |
 
 ## Build notes (kept up to date as phases finish)
 
@@ -406,3 +406,135 @@ only while no live run is going. Nothing is committed unless you ask.
 - Tests: repo suite 162 passed (the same 2 pre-existing failures). Combined with `E:\Novous5-misc\tests`: 1037
   passed, 7 failed, all known (see the lessons doc's test log for 2026-12-12).
 - **Left for Phase 5:** the live runs. Before them, discard the builder's stale draft (see Phase 3).
+
+**Phase 5 (in progress, 2026-12-12 and 13; nothing committed since Phase 4's `9d69822`)**
+- **Your decisions after live run 1:**
+  - **Web reading:** "Try another model first". The Web Researcher runs on `mistral-nemo:latest` instead of
+    qwen2.5-coder:14b (`discovery-agent.yaml`).
+  - **Lead tasks:** "Reject a wrong task". Novous refuses a research task that is not a row's next task and
+    names the one to send (`logic_topic_plan.check_task`, `LeadPattern.research_task_or_reject`). It refuses a
+    finish while a row has a task a member can still take (`research_finish_or_reject`).
+  - **Failures:** "the lead agent should try other subagents and skip the failed agents results and skip to
+    another subagents work. the final summary will contain an empty space where the subagents was skipped and why
+    the error occurred". Built as follows:
+    - a member whose task failed is skipped for that subtopic (`Subtopic.skipped`, `task_done(reason=...)`);
+    - its row moves on to the next member's work (`next_step`);
+    - under each subtopic the report shows a slot line for each member: `[skipped] <member>: <why>`,
+      `[empty] ...` or `[not reached] ...` (`member_slots`);
+    - when all of the Lead's decisions are refused, Novous sends the first open task itself
+      (`research_fallback`).
+- **Other changes:**
+  - **Limits and routing:**
+    - `run_timeout_s` is now 2700, because the Manager caps a node at 3600 s.
+    - Each member has `required_tools` set to its own check tool, so a turn that never calls the check is sent
+      back (`_build_profile`, `listed_tools`).
+    - **Routing:** added START → PDF Reader, START → Evidence Summarizer and START → FINISH (16 edges). A
+      failed task leaves the run at START, which before only led to the Web Researcher. So when the Web
+      Researcher failed, the Lead could not send any other member.
+  - **Wording:**
+    - The skip reason is one line: "T1 timed out after 900 s; check_web_results never accepted its lines
+      (last problem: ...)." or "T2 failed: it never called check_web_results." (`check_summary`).
+    - A run that ends blocked says "the run finished as blocked".
+- **Fixes after live run 3:**
+  - The engine (`core_engine/logic_core_engine.py`):
+    - a bad-argument error names the tool's real arguments and the ones sent (mistral-nemo sent `query` to
+      `find_in_page`, which takes `terms`);
+    - a reply while the member's check tool last said `ok: false` gets one correction to fix the lines and
+      check again.
+  - The quote check (`tools/research_checks.py` `_plain`) forgives PDF line-break hyphens ("AI- enabled") and
+    unreadable characters (U+FFFD). Before this, a correct quote was refused 4 times until the task timed out.
+- **Live runs** (Manager → research-squad, plan `tr_222d694da567463081e1e376b174123a`, test server on port
+  8011):
+  1. **Manager `tr_339d…`, qwen Web Researcher.** It made up page quotes and resent the same lines; 3 web tasks
+     timed out. A report was built with GAPs.
+  2. **Manager `tr_17d4…`, mistral-nemo.** It never called its check tool, so every web task failed. The run
+     was stuck at START (see Routing above).
+  3. **Manager `tr_2ff21f711b414a9690488baf456b3484`, squad `tr_2f4dbea0e2e04886882ac72c8ed09e97`.**
+     - **What worked:**
+       - Novous ran S1.1's 4 planned calls.
+       - The refused task was handled: the Lead's retry of the skipped Web Researcher was refused, and it sent
+         the PDF Reader.
+       - The PDF Reader (qwen) opened 3 PDFs and saved one under `research_pdfs/`. One PDF was refused by
+         robots.txt.
+     - **What failed:**
+       - T1 Web Researcher failed: wrong argument name, then it replied without re-checking.
+       - T2 PDF Reader timed out at 900 s: its correct quote was refused (fixed above), it kept a quote over
+         500 characters, and each round took about 2 minutes.
+     - I cancelled the run at 23:34 to restart with the fixes.
+  4. **Manager `tr_4954f12d088b403a902a161d605ba7bd`, squad `tr_9292179d510943ffa5df26cc038d7841`
+     (2026-12-13, 13:06).**
+     - **What worked:**
+       - The skip rule: the Lead's early finish was refused, and it moved on to the PDF Reader and the
+         Summarizer.
+       - The PDF Reader's lines for S1.2 were accepted (T5).
+       - The Evidence Summarizer ran and its notes were accepted (T6).
+     - **What failed:**
+       - T1 Web Researcher "done", but with only three NOTHING lines for the suggested start pages. The planned
+         searches had found 10 links, and it opened none.
+       - T2 PDF Reader used all 18 rounds on 4 PDFs: its first check missed 3 PDFs, a DOC line had no `D1`, and
+         it reopened a PDF it had read.
+       - T3, T4, T7 and T8 Web Researcher (mistral-nemo) failed within about 45 s each:
+         - its lines were near misses: the header over two lines (`WEB RESULTS`, then `S1.2`), `PAGE <url>`
+           without `W1`, and a literal `\n` in a quote;
+         - after one missing-tool correction and one refused-check correction, the turn ended after 6 of its 20
+           rounds.
+       - T9: 16 `find_in_page` calls with the url alone (no `terms`), all errors. It then wrote its calls as a
+         Python block, with an argument `page_links` does not take.
+- **Your decision after live run 4:** a Research Squad run stopped by its time limit stays "incomplete", but the
+  Manager keeps its report as the deliverable and does not send that squad again ("Incomplete, no rerun").
+  Built as follows:
+  - `SquadStoppedAtLimit` (`logic_orchestration.py`): the Manager's `_run_task` raises it when a squad ended
+    `incomplete` with outcome `limit_reached` and a research report (`last_work.task_id == "report"`);
+  - the task's status is `incomplete`, the squad counts as reached (position), and the report is the
+    deliverable that the next squad is handed (`last_success` includes `incomplete`);
+  - `validate_decision` refuses sending a squad again after its `incomplete` task;
+  - the Manager's run then ends `incomplete`, even if it finished "complete" (`ManagerPattern._consolidate`).
+  - Other squads' `incomplete` runs fail their task as before.
+- **Why run 4 kept going with no useful work** (it was cancelled at 34 minutes with 3 weak notes, all from FTC
+  policy PDFs):
+  - the Web Researcher failed 7 of its 8 tasks;
+  - the plan gives every subtopic the same three government sites, and its 8 suggested URLs are all start pages;
+  - nothing stopped a failing member: the skip rule moves on to the next subtopic, so every subtopic was tried.
+- **Your decisions after run 4 (second):**
+  - **Stop a failing member:** after a member fails 2 tasks in a row (`STOP_AFTER_FAILURES`), Novous sends it no
+    more tasks in the run (`stop_member`, `Subtopic.stopped`, called from `_research_end`). Its unreached work
+    shows as `[skipped] <member>: stopped after 2 failed tasks in a row (T1, T3); ...` in the report and as
+    `stopped (...)` in the progress rows.
+  - **Web Researcher model:** `gemma3:12b`. Ollama gives it no tool support, so the engine
+    (`Agent._chat_with_tools`) sends the request again without tools when Ollama says "does not support tools".
+    It adds `TEXT_TOOL_INSTRUCTION` (write calls as JSON) to the system message, and returns each result as a
+    user message, because gemma3's chat template drops `tool` messages. A smoke test against the real model
+    passed.
+  - The plan's sources (Topic Explorer) were not changed.
+- **Fixes after live run 4:**
+  - **The checks** (`tools/research_checks.py`) forgive layout when the evidence is right:
+    - a PAGE or DOC line without its id is numbered (W1, D1, ...);
+    - a header over two lines is joined, and a header without an id takes the brief's subtopic;
+    - a literal `\n` in a quote reads as a space.
+  - **One new check rule:** with no PAGE line, at least one of the links the searches found must be reported
+    (`search_links`, and the brief's new `found` list for later tasks).
+  - **The engine:** a reply while the check still refuses is sent back up to 3 times a turn
+    (`Agent.MAX_CHECK_CORRECTIONS`), and each correction repeats the check's problems.
+  - **`find_in_page`:** `terms` is optional; empty gives the start of the text. The docstring,
+    `parameter_descriptions`, `tool_prompts.json` and the Web Researcher's generated tool section changed
+    together.
+  - **The PDF Reader:** `max_pdfs_per_subtopic` is now 3. It needs about 3 calls a PDF, so 4 PDFs left too few
+    of its 18 rounds.
+- **Tests:**
+  - repo suite: 179 passed, plus the 2 known Topic Explorer failures (after run 3 it was 171, first recorded as
+    172);
+  - `tests/test_research_flow.py` has 35 tests and `tests/test_research_pipeline.py` has 27;
+  - `E:\Novous5-misc\tests\test_manager.py`: 16 passed, 2 of them new (the time-limit rule).
+- **Live run 5: Manager `tr_c22cc5e9bf4143cfb38b0bc9e2fb52b5`, squad `tr_8aa921aed7834be499fd03835717aa2d`
+  (2026-12-13, 13:48 to 14:08; gemma3:12b Web Researcher).**
+     - T1 web S1.1 used all its rounds (16 calls) without getting lines accepted.
+     - T2 PDF Reader called its check 11 times, none accepted, and timed out at 900 s.
+     - T3 web S1.2 was accepted, with 2 pages: the first accepted web pages in five runs.
+     - Argument errors fell to 1, and gemma3's text tool calls worked.
+     - The user stopped the test.
+- **Status:** Phase 5 was stopped by the user after run 5. What the five runs taught, and what is still open, is in
+  [RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md](RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md). The plain request (S0) was not run.
+  Nothing has been committed since `9d69822`.
+- **Left on disk by the live runs:**
+  - PDFs in `file_manager/workspace/research_pdfs/` (untracked);
+  - telemetry runs, scratchpad entries, and the Manager's handoff folders.

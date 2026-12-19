@@ -1,0 +1,17 @@
+.diag-page { max-width: 1500px; margin: auto; padding: 1rem; }
+.diag-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 1rem; }
+.diag-card { padding: 1rem; min-width: 0; }
+.diag-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.diag-form label { display: flex; flex-direction: column; gap: .3rem; }
+.diag-full { grid-column: 1 / -1; }
+.diag-form textarea { resize: vertical; font-family: monospace; }
+.diag-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.diag-page pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow: auto; }
+.diag-agent, #assistance:not(:empty) { padding: .75rem; border: 1px solid #596272; border-radius: .35rem; }
+.diag-agent p { margin: .4rem 0; }
+.diag-advanced { padding-top: .75rem; }
+.diag-results section, #suggestion-preview section { margin-top: .75rem; }
+.diag-results details { margin: .6rem 0; }
+.diag-status { min-height: 1.5em; }
+@media (max-width: 850px) { .diag-grid { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .diag-form { grid-template-columns: 1fr; } }

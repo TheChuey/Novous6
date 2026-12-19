@@ -339,7 +339,11 @@ REQUEST_SOURCE = "the request (no topic plan)"
 REQUEST_SOURCES = ("search:general", "search:factual", "lookup:scholar")
 REQUEST_PHRASE_WORDS = 12
 CALL_WORKERS = 4
+OPEN_PER_SUBTOPIC = 5                # web pages Novous opens for the Web Researcher per subtopic (code, not the model)
+PASSAGES_PER_PAGE = 3               # passages kept from each opened page
+PASSAGE_CHARS = 400                # characters kept per passage
 TRIES = {WEB: 2, PDF: 2, NOTES: 2}   # tasks per subtopic and role before Novous moves on
+STOP_AFTER_FAILURES = 2              # failed tasks in a row after which a member gets no more tasks in the run
 LINKS_SHOWN = 15
 EXCERPT_CHARS = 1500    # text shown per web source or PDF page to the Evidence Summarizer
 EXCERPTS_TOTAL = 12000  # and in all, so its message fits a small model's context
@@ -347,6 +351,14 @@ DONE, GAP = "done", "gap"
 SEARCH_TOOL = "internet_Search_URL_finder"
 PDF_TOOLS = ("open_pdf", "find_in_pdf", "read_pdf_pages", "find_in_page")
 CHECK_OF = {WEB: "check_web_results", PDF: "check_pdf_results", NOTES: "check_evidence_notes"}
+ROLE_NAMES = {WEB: "Web Researcher", PDF: "PDF Reader", NOTES: "Evidence Summarizer"}
+
+
+def member_instruction(role: str) -> str:
+    """The closing instruction of a research member's message. It replaces the general "reply with your result,
+    not a function call", which made the model write its lines twice: as text, then in the check call."""
+    return (f"Work only on this task. Call {CHECK_OF[role]} with your lines until it returns ok: true, then reply "
+            "with those lines exactly; Novous saves them for the Lead.")
 
 ABSTRACT_PROTOCOL = """## Final answer (added by Novous)
 The squad has finished (outcome: {outcome}). Write only the ABSTRACT of the research report: 3 to 8 plain
@@ -434,9 +446,12 @@ class Subtopic:
     dropped: int = 0                                        # duplicates and Never use links
     web_links: list[dict[str, str]] = field(default_factory=list)   # {url, title, from}
     pdf_links: list[dict[str, str]] = field(default_factory=list)
+    opened: list[dict[str, Any]] = field(default_factory=list)      # pages Novous opened: {url, title, passages, error}
     tries: dict[str, int] = field(default_factory=lambda: {WEB: 0, PDF: 0, NOTES: 0})
     last_failed: dict[str, bool] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)       # failed tasks' reasons, for the abstract
+    skipped: dict[str, str] = field(default_factory=dict)   # role -> why its task failed (it is not retried)
+    stopped: dict[str, str] = field(default_factory=dict)   # role -> why Novous stopped sending it in this run
 
 
 def _outcome(call: dict[str, Any], content: str) -> dict[str, Any]:
@@ -511,6 +526,67 @@ def run_calls(plan: dict[str, Any], sid: str, call_tool: Callable[[str, dict[str
     return outcomes
 
 
+def _choices_ready(rec: Subtopic | None) -> bool:
+    """True when Novous opened pages for the subtopic and read a passage from at least one: the Web Researcher then
+    chooses from them (PICK/SKIP) instead of searching and writing WEB RESULTS itself."""
+    return bool(rec and rec.opened and any(page.get("passages") for page in rec.opened))
+
+
+def _passages_of(content: str) -> tuple[str, list[str], str]:
+    """A find_in_page result parsed: (title, passages, error). Passages are trimmed and deduplicated."""
+    data = _json(content)
+    if not isinstance(data, dict):
+        return "", [], "the tool returned no JSON"
+    error = str(data.get("error") or "")
+    title = " ".join(str(data.get("title") or "").split())[:200]
+    passages: list[str] = []
+    for item in data.get("passages") or []:
+        text = " ".join(str((item or {}).get("text") or "").split())[:PASSAGE_CHARS]
+        if text and text not in passages:
+            passages.append(text)
+        if len(passages) >= PASSAGES_PER_PAGE:
+            break
+    return title, passages, error
+
+
+def open_pages(plan: dict[str, Any], sid: str, call_tool: Callable[[str, dict[str, Any]], str],
+               progress: dict[str, Subtopic]) -> list[dict[str, Any]]:
+    """Open the subtopic's candidate web pages in code, so the Web Researcher chooses from passages Novous
+    already read rather than opening pages itself (the biggest step-count saving, redesign findings open #1).
+    Candidates: the subtopic's suggested web URLs first, then the top links the planned searches found, up to
+    OPEN_PER_SUBTOPIC. Each is read with find_in_page(url, phrase) through the engine's call_tool, which records
+    it as this task's tool evidence, so the check tool sees the read. Returns the opened-page records."""
+    sub, rec = sub_of(plan, sid), progress.setdefault(sid, Subtopic())
+    phrase = sub["phrase"]
+    never = plan.get("never_use") or []
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for url in [item["url"] for item in sub.get("urls") or []] + [link["url"] for link in rec.web_links]:
+        key = plain_url(url)
+        if key in seen or _is_pdf(url) or _never(url, never):
+            continue
+        seen.add(key)
+        candidates.append(url)
+        if len(candidates) >= OPEN_PER_SUBTOPIC:
+            break
+
+    def read(url: str) -> str:
+        try:
+            return call_tool("find_in_page", {"url": url, "terms": phrase})
+        except Exception as exc:  # the engine's call_tool reports errors as JSON; this is a last guard
+            return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+
+    if not candidates:
+        return []
+    with ThreadPoolExecutor(max_workers=max(1, min(CALL_WORKERS, len(candidates)))) as pool:
+        texts = list(pool.map(read, candidates))
+    rec.opened = []
+    for url, content in zip(candidates, texts):
+        title, passages, error = _passages_of(content)
+        rec.opened.append({"url": url, "title": title, "passages": passages, "error": error})
+    return rec.opened
+
+
 def calls_summary(sid: str, outcomes: list[dict[str, Any]], rec: Subtopic) -> str:
     """What Novous ran for a subtopic, for the scratchpad: a first line, then one line per call."""
     lines = [f"{sid}: ran {rec.calls_run} planned calls, {rec.calls_with_links} found links; "
@@ -549,12 +625,40 @@ def not_accepted(results: Iterable[Any], role: str, sid: str, agent: str) -> str
             + ("\n".join(f"- {problem}" for problem in problems) or "- (none listed)"))
 
 
-def task_done(progress: dict[str, Subtopic], sid: str, role: str, failed: bool, problem: str = "") -> None:
+def check_summary(results: Iterable[Any], role: str) -> str:
+    """One clause for the report on why a member's lines never counted: it never called its check tool, or the check
+    never accepted them (with the check's last problem)."""
+    check, last = CHECK_OF[role], None
+    for result in results:
+        data = _json(result.content) if getattr(result, "tool", "") == check else None
+        if isinstance(data, dict):
+            last = data
+    if last is None:
+        return f"it never called {check}"
+    problem = next((" ".join(str(item).split()) for item in last.get("problems") or []), "")
+    return f"{check} never accepted its lines" + (f" (last problem: {_short(problem, 140).rstrip('.')})" if problem
+                                                  else "")
+
+
+def task_done(progress: dict[str, Subtopic], sid: str, role: str, failed: bool, problem: str = "",
+              reason: str = "") -> None:
+    """Record one task of a subtopic. A failed task's member is skipped for that subtopic, with ``reason`` (or the
+    problem) as why: the subtopic moves on to the other members' work instead of trying it again."""
     rec = progress.setdefault(sid, Subtopic())
     rec.tries[role] = rec.tries.get(role, 0) + 1
     rec.last_failed[role] = failed
     if failed and problem:
         rec.problems.append(f"{role} task: {' '.join(problem.split())[:300]}")
+    if failed:
+        rec.skipped[role] = " ".join(str(reason or problem or "the task failed").split())[:240]
+
+
+def stop_member(plan: dict[str, Any], progress: dict[str, Subtopic], role: str, reason: str) -> None:
+    """A member that failed STOP_AFTER_FAILURES tasks in a row is sent no more tasks in this run (the user's rule,
+    2026-12-13, after live run 4 kept sending a failing Web Researcher). Every row moves on without it, and the
+    report shows its unreached work as skipped, with ``reason``."""
+    for sub in plan["subtopics"]:
+        progress.setdefault(sub["id"], Subtopic()).stopped[role] = " ".join(str(reason).split())[:240]
 
 
 # --- PDFs: the queue of one subtopic, capped ---------------------------------------------------------------
@@ -593,25 +697,61 @@ def pdf_queue(plan: dict[str, Any], sid: str, progress: dict[str, Subtopic], res
 
 def next_step(plan: dict[str, Any], sid: str, progress: dict[str, Subtopic], results: list[Any], cap: int,
               roles: dict[str, str]) -> tuple[str, str]:
-    """(role, the task to send) or (DONE | GAP, ''): web first, then the PDFs waiting, then the summary."""
+    """(role, the task to send) or (DONE | GAP, ''): web first, then the PDFs waiting, then the summary.
+
+    A member whose task failed (timed out, or its lines were never accepted) is skipped for this subtopic, not
+    tried again: the subtopic goes on to the other members' work, and the report shows the skipped work and why.
+    A member that succeeded may get a second task: the PDF Reader while PDFs still wait, and the Web Researcher
+    when its accepted lines held nothing usable and nothing else gave a source (it then searches its own way)."""
     checks, rec = _checks(), progress.get(sid) or Subtopic()
     if checks.accepted_notes(results).get(sid):
         return DONE, ""
-    if rec.tries[WEB] == 0:
+    if rec.tries[WEB] == 0 and WEB not in rec.stopped:
         return WEB, f"Research {sid} on the web."
-    if PDF in roles and rec.tries[PDF] < TRIES[PDF] and pdf_queue(plan, sid, progress, results, cap)["waiting"]:
+    if PDF in roles and PDF not in rec.skipped and PDF not in rec.stopped and rec.tries[PDF] < TRIES[PDF] \
+            and pdf_queue(plan, sid, progress, results, cap)["waiting"]:
         return PDF, f"Read the PDFs for {sid}."
     if checks.accepted_sources(results, sid):
         if NOTES not in roles:
             return DONE, ""
-        if rec.tries[NOTES] < TRIES[NOTES]:
+        if NOTES not in rec.skipped and NOTES not in rec.stopped and rec.tries[NOTES] < TRIES[NOTES]:
             return NOTES, f"Summarize the evidence for {sid}."
         return GAP, ""
-    if rec.tries[WEB] < TRIES[WEB]:
-        if rec.last_failed.get(WEB):
-            return WEB, f"Research {sid} on the web."
+    if WEB not in rec.skipped and WEB not in rec.stopped and rec.tries[WEB] < TRIES[WEB]:
         return WEB, f"Research {sid} on the web; the planned searches found nothing usable, so search it your own way."
     return GAP, ""
+
+
+def open_tasks(plan: dict[str, Any], progress: dict[str, Subtopic], results: list[Any], cap: int,
+               roles: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(subtopic, member, task) of every row that still has a next task, in row order."""
+    out = []
+    for sub in plan["subtopics"]:
+        role, task = next_step(plan, sub["id"], progress, results, cap, roles)
+        if role in roles:
+            out.append((sub["id"], roles[role], task))
+    return out
+
+
+def check_task(plan: dict[str, Any], progress: dict[str, Subtopic], results: list[Any], cap: int,
+               roles: dict[str, str], agent: str, task: str, allowed: Iterable[str]) -> tuple[str, str]:
+    """(problem, task to send) for a Lead's delegation to a research member. The task must be the next task of the
+    subtopic it names (the first subtopic id; S0 for a plain request); it is then sent in the row's own words, so
+    the member never reads a reworded task. A problem names the task to send instead."""
+    waiting = [item for item in open_tasks(plan, progress, results, cap, roles) if item[1] in set(allowed)]
+    first = f'{waiting[0][1]}: "{waiting[0][2]}"' if waiting else "none (finish)"
+    named = task_ids(task, plan) or [sid for sid in re.findall(r"\bS0\b", str(task or "").upper())
+                                     if any(sub["id"] == sid for sub in plan["subtopics"])]
+    if not named:
+        return (f'the task names no subtopic. Send the next task of the first row that has one: {first}.', "")
+    sid = named[0]
+    match = next((item for item in waiting if item[0] == sid and item[1] == agent), None)
+    if match:
+        return "", match[2]
+    role, nxt = next_step(plan, sid, progress, results, cap, roles)
+    row = f'{roles[role]}: "{nxt}"' if role in roles else f"none ({role})"
+    return (f'{agent} has no task waiting for {sid}: its row\'s next task is {row}. Send the next task of the first '
+            f"row that has one: {first}.", "")
 
 
 def task_subtopic(plan: dict[str, Any], text: str, role: str, progress: dict[str, Subtopic], results: list[Any],
@@ -635,15 +775,29 @@ def brief(plan: dict[str, Any], sid: str, role: str, progress: dict[str, Subtopi
     """The task brief Novous records for the member's check tool (tools/research_checks.py)."""
     checks, sub = _checks(), sub_of(plan, sid)
     urls: list[dict[str, str]] = []
+    found: list[dict[str, str]] = []
+    candidates: list[dict[str, Any]] = []
     if role == WEB:
         reported = {plain_url(item["url"]) for accepted in checks.accepted_lines(results, checks.WEB_CHECK, sid)
                     for item in (accepted.get("pages") or []) + (accepted.get("pdfs") or []) + (accepted.get("nothing") or [])}
         urls = [{"url": item["url"], "label": item.get("label", "")} for item in sub.get("urls") or []
                 if not _is_pdf(item["url"]) and plain_url(item["url"]) not in reported]
+        # The web links the planned searches found (the ones shown to the member): the check wants one reported.
+        rec = progress.get(sid)
+        found = [{"url": link["url"], "title": link.get("title", "")} for link in (rec.web_links if rec else [])
+                 [:LINKS_SHOWN]]
+        # The pages Novous opened in code: the Web Researcher chooses from these (its PICK/SKIP lines; check_web_results).
+        # Only when at least one opened page yielded a passage; otherwise the member searches and writes WEB RESULTS.
+        if _choices_ready(rec):
+            candidates = [{"url": page["url"], "title": page.get("title", ""),
+                           "passages": list(page.get("passages") or []),
+                           **({"error": page["error"]} if page.get("error") else {})} for page in rec.opened]
     pdfs = [{"url": item["url"], "found_on": item["from"]} for item in pdf_queue(plan, sid, progress, results, cap)["waiting"]] \
         if role == PDF else []
     return {"topic": plan["topic"], "subtopic": sid, "phrase": sub["phrase"], "reading": sub.get("reading") or "",
-            "role": role, "urls": urls, "pdfs": pdfs, "never_use": list(plan.get("never_use") or [])}
+            "role": role, "urls": urls, **({"found": found} if found else {}),
+            **({"candidates": candidates} if candidates else {}), "pdfs": pdfs,
+            "never_use": list(plan.get("never_use") or [])}
 
 
 # --- What the members are shown --------------------------------------------------------------------------
@@ -670,6 +824,28 @@ def web_section(plan: dict[str, Any], sid: str, progress: dict[str, Subtopic], o
     elif rec.searched:
         lines.append(f"Novous already ran this subtopic's {rec.calls_planned} planned searches in an earlier task; "
                      "their links are below. You may run your own searches with internet_Search_URL_finder.")
+    if _choices_ready(rec):
+        # Fast path: Novous opened the pages. The model only judges each one (PICK/SKIP); Novous builds the lines.
+        lines.append(f"Pages Novous opened and read for you ({len(rec.opened)}). You must write exactly "
+                     f"{len(rec.opened)} lines, one for every page. For each one, write a line PICK <number> "
+                     "<passage letter> if it is about the subtopic, or SKIP <number> <why> if it is not. Give one "
+                     "PICK or SKIP for every page. Do not open pages yourself and copy nothing: Novous uses the "
+                     "passage you pick, exactly as shown.")
+        for number, page in enumerate(rec.opened, 1):
+            if page.get("error") or not page.get("passages"):
+                reason = page.get("error") or "no passage about the subtopic"
+                lines.append(f"[{number}] {page['url']} | {page['title'] or '(no title)'} | "
+                             f"could not read: {reason} (SKIP it)")
+            else:
+                lines.append(f"[{number}] {page['url']} | {page['title'] or '(no title)'}")
+                lines += [f'    ({chr(ord("a") + i)}) "{text}"' for i, text in enumerate(page["passages"])]
+        if rec.pdf_links:
+            lines.append(f"PDF links found ({len(rec.pdf_links)}): Novous queues them for the PDF Reader; ignore them.")
+        lines.append(f"Write your {len(rec.opened)} CHOICES lines now — one PICK or SKIP per page, for example "
+                     '"PICK 1 a" then "SKIP 2 not about the subtopic" — and call check_web_results until it returns '
+                     "ok: true, then reply with those lines.")
+        return "\n".join(lines)
+    # Fallback: Novous opened nothing usable (for example a plain request). The member searches and writes WEB RESULTS.
     if rec.web_links:
         lines.append("Links found (titles and URLs exactly as the searches returned them; open the useful ones with "
                      "find_in_page, or page_links when a page is an index):")
@@ -808,20 +984,34 @@ def rows(plan: dict[str, Any], progress: dict[str, Subtopic], results: list[Any]
                     + (f", general search added ({rec.general_links} links)" if rec.general_links is not None else "")
                     if rec.searched else "not yet")
         pages = sum(1 for item in sources if item["kind"] == "web")
-        web = "-" if not rec.tries[WEB] else f"{pages} pages" if pages else "nothing usable"
+        web = (f"stopped ({_short(rec.stopped[WEB])})" if not rec.tries[WEB] and WEB in rec.stopped
+               else "-" if not rec.tries[WEB] else f"{pages} pages" if pages
+               else f"skipped ({_short(rec.skipped[WEB])})" if WEB in rec.skipped else "nothing usable")
         docs = sum(1 for item in sources if item["kind"] == "pdf")
         parts = ([f"{len(queue['waiting'])} waiting"] if queue["waiting"] else []) + \
                 ([f"{docs} read"] if docs else []) + \
                 ([f"{len(queue['done']) - docs} not readable"] if len(queue["done"]) > docs else []) + \
-                ([f"{len(queue['over'])} over the cap of {cap}"] if queue["over"] else [])
+                ([f"{len(queue['over'])} not read (over the cap of {cap} PDFs)"] if queue["over"] else []) + \
+                ([f"skipped ({_short(rec.skipped[PDF])})"] if PDF in rec.skipped else []) + \
+                ([f"stopped ({_short(rec.stopped[PDF])})"] if PDF in rec.stopped and queue["waiting"]
+                 and PDF not in rec.skipped else [])
         accepted = notes.get(sid)
         summary = ("-" if not accepted else f"{len(accepted['notes'])} notes" if accepted.get("notes")
                    else f"GAP: {accepted.get('gap') or 'nothing useful'}")
+        if not accepted and NOTES in rec.skipped:
+            summary = f"skipped ({_short(rec.skipped[NOTES])})"
+        elif not accepted and NOTES in rec.stopped and sources:
+            summary = f"stopped ({_short(rec.stopped[NOTES])})"
         role, task = next_step(plan, sid, progress, results, cap, roles)
         nxt = f'{roles[role]}: "{task}"' if role in roles else role
         out.append({"id": sid, "title": _sub_title(sub), "searched": searched, "web": web,
                     "pdfs": ", ".join(parts) or "none", "notes": summary, "next": nxt, "state": role})
     return out
+
+
+def _short(reason: str, limit: int = 90) -> str:
+    reason = " ".join(str(reason).split())
+    return reason if len(reason) <= limit else reason[: limit - 1].rstrip() + "…"
 
 
 def row_text(row: dict[str, str], with_next: bool = True) -> str:
@@ -841,7 +1031,8 @@ def research_lead_section(plan: dict[str, Any], source: str, progress: dict[str,
     if waiting:
         lines.append("What to do: send one task from a \"next\" above, copied exactly, to the agent it names; take the "
                      f"rows in order ({waiting[0]['id']} first). Do not finish while a row has a next task and the "
-                     "limits allow it.")
+                     "limits allow it. Novous refuses any other task. A member whose task failed is skipped for that "
+                     "subtopic, and its row moves on to the next member's work.")
     else:
         lines.append("Every subtopic is done or a gap: finish now with outcome \"complete\". Your final answer is "
                      "only the ABSTRACT of the failures and problems; Novous writes the findings and sources.")
@@ -890,8 +1081,49 @@ def writer_text_ok(text: str | None, accepted: dict[str, Any]) -> bool:
     return all(str(note["url"]).lower().rstrip("/") in plain for note in accepted.get("notes") or [])
 
 
+def member_slots(plan: dict[str, Any], sid: str, progress: dict[str, Subtopic], results: list[Any], cap: int,
+                 roles: dict[str, str], stopped: str = "") -> list[str]:
+    """The report's empty slots for one subtopic: each member that was skipped (its task failed), that found
+    nothing, or that the run did not reach, and why. Members whose work is in the findings get no slot."""
+    checks, rec = _checks(), progress.get(sid) or Subtopic()
+    ended = f"the run ended first ({stopped})" if stopped else "the run ended first"
+    sources = checks.accepted_sources(results, sid)
+    accepted = checks.accepted_notes(results).get(sid)
+    slots = []
+    if WEB in roles:
+        if WEB in rec.skipped:
+            slots.append(f"[skipped] {ROLE_NAMES[WEB]}: {rec.skipped[WEB]}")
+        elif not rec.tries[WEB] and WEB in rec.stopped:
+            slots.append(f"[skipped] {ROLE_NAMES[WEB]}: {rec.stopped[WEB]}")
+        elif not rec.tries[WEB]:
+            slots.append(f"[not reached] {ROLE_NAMES[WEB]}: {ended}.")
+        elif not any(item["kind"] == "web" for item in sources):
+            slots.append(f"[empty] {ROLE_NAMES[WEB]}: no page about the subtopic was found.")
+    if PDF in roles:
+        queue = pdf_queue(plan, sid, progress, results, cap)
+        if PDF in rec.skipped:
+            slots.append(f"[skipped] {ROLE_NAMES[PDF]}: {rec.skipped[PDF]}")
+        elif queue["waiting"] and PDF in rec.stopped:
+            slots.append(f"[skipped] {ROLE_NAMES[PDF]}: {len(queue['waiting'])} PDFs waiting; {rec.stopped[PDF]}")
+        elif queue["waiting"]:
+            slots.append(f"[not reached] {ROLE_NAMES[PDF]}: {len(queue['waiting'])} PDFs waiting; {ended}.")
+    if NOTES in roles and not (accepted and accepted.get("notes")):
+        if NOTES in rec.skipped:
+            slots.append(f"[skipped] {ROLE_NAMES[NOTES]}: {rec.skipped[NOTES]}")
+        elif sources and not accepted and NOTES in rec.stopped:
+            slots.append(f"[skipped] {ROLE_NAMES[NOTES]}: {len(sources)} accepted sources were not summarized; "
+                         f"{rec.stopped[NOTES]}")
+        elif sources and not accepted:
+            slots.append(f"[not reached] {ROLE_NAMES[NOTES]}: {len(sources)} accepted sources were not summarized; "
+                         f"{ended}.")
+        elif not sources:
+            slots.append(f"[empty] {ROLE_NAMES[NOTES]}: nothing to summarize (no source was accepted).")
+    return slots
+
+
 def report(plan: dict[str, Any], source: str, progress: dict[str, Subtopic], results: list[Any], cap: int,
-           roles: dict[str, str], abstract: str, sections: dict[str, str], problems: Iterable[str] = ()) -> str:
+           roles: dict[str, str], abstract: str, sections: dict[str, str], problems: Iterable[str] = (),
+           stopped: str = "") -> str:
     """The RESEARCH REPORT: the Lead's ABSTRACT, then FINDINGS by reading (the Report Writer's sections, or the
     notes themselves), every SOURCE with its URL (and a PDF's saved path), and the COVERAGE of each subtopic."""
     checks = _checks()
@@ -913,8 +1145,7 @@ def report(plan: dict[str, Any], source: str, progress: dict[str, Subtopic], res
                 lines.append(sections.get(sid) or notes_text(accepted))
             elif accepted:
                 lines.append(f"GAP: {accepted.get('gap') or 'no source was useful'}")
-            else:
-                lines.append("GAP: not summarized (see COVERAGE)")
+            lines += [f"  {slot}" for slot in member_slots(plan, sid, progress, results, cap, roles, stopped)]
     orphans = [sub for sub in plan["subtopics"] if plan.get("readings") and
                sub.get("reading") not in {r["id"] for r in plan["readings"]}]
     for sub in orphans:

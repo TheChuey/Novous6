@@ -18,6 +18,73 @@ Use this format:
 - Notes:
 ```
 
+### 2026-12-19 — Agent diagnostics and stability control
+- **Command:** `python -m pytest tests\test_agent_diagnostics.py tests\test_research_flow.py tests\test_research_pipeline.py E:\Novous5-misc\tests\test_architecture.py E:\Novous5-misc\tests\test_engine_architecture.py -q -p no:cacheprovider`
+- **Result:** 174 passed. This was a targeted run, not the full suite.
+- **Local-model and browser checks:** On an isolated test server, `gemma4:e2b` called the diagnostic in-memory
+  tool and read back its result. A Research Report Writer micro-agent test completed and was unassessed. An
+  Evidence Summarizer diagnostic produced a tool call, but the missing exact fixture was reported as an error;
+  this was not a validated research result. A draft handoff did not insert the squad objective.
+- **Lesson:** Prompt-generated examples can misunderstand the input contract or describe a test instead of
+  providing usable input. Review and, when needed, correct the inferred contracts and regenerate; do not treat
+  simulated check results as proof of real validation. See the
+  [diagnostics plan](AGENT_DIAGNOSTICS_STABILITY_CONTROL_PLAN.md).
+
+### 2026-12-13 — Research Squad live run 5 (phase 5, stopped)
+- **Command:** Manager run `tr_c22cc5e9bf4143cfb38b0bc9e2fb52b5`, same plan; squad run
+  `tr_8aa921aed7834be499fd03835717aa2d`; Web Researcher on gemma3:12b, with the stop rule and the run 4 fixes.
+- **Result:**
+  - 3 tasks in 20 minutes: the first web task ran out of rounds, and the PDF Reader timed out after 11 refused
+    checks.
+  - The second web task was accepted, with 2 pages.
+  - The user stopped the test.
+- **Command:** `python -m pytest tests -q -p no:cacheprovider`
+- **Result:** 179 passed, plus the 2 known Topic Explorer failures.
+- **Notes:** what all five runs taught is in
+  [RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md](RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md).
+
+### 2026-12-13 — Research Squad live run 4 (phase 5)
+- **Command:** Manager run `tr_4954f12d088b403a902a161d605ba7bd` on the test server (port 8011), plan
+  `tr_222d694da567463081e1e376b174123a`; squad run `tr_9292179d510943ffa5df26cc038d7841`.
+- **Result:**
+  - What worked: the skip rule and the refused finish; the PDF Reader's lines for S1.2 and the Summarizer's notes
+    were accepted.
+  - What failed: the Web Researcher (mistral-nemo) failed 6 of its 7 tasks with near-miss lines, and the one it
+    passed reported only start pages. Lesson 33 has the details.
+  - The PDF Reader ran out of rounds on 4 PDFs.
+- **Fixes:**
+  - checks that forgive layout and require one found link;
+  - up to 3 corrections that repeat the check's problems;
+  - `find_in_page` with no terms;
+  - 3 PDFs per subtopic;
+  - the user's rule for a time-limited run.
+- **Command:** `python -m pytest tests -q -p no:cacheprovider`
+- **Result:** 175 passed, plus the 2 known Topic Explorer failures. `E:\Novous5-misc\tests\test_manager.py`:
+  16 passed, 2 of them new.
+
+### 2026-12-13 — Research Squad live runs 1 to 3 (phase 5, in progress)
+- **Command:** Manager runs on a test server (port 8011) with plan `tr_222d694da567463081e1e376b174123a`.
+- **Result:**
+  - **Run 1 (qwen Web Researcher):** made-up quotes and repeated lines; 3 web tasks timed out.
+  - **Run 2 (mistral-nemo):** never called its check tool, and the run stayed at START, where only the Web
+    Researcher could be sent.
+  - **Run 3:**
+    - What worked: the planned calls ran, and refused tasks were handled. The PDF Reader opened and saved PDFs.
+    - What failed:
+      - the Web Researcher used a wrong argument name and replied without checking again;
+      - the PDF Reader timed out because a correct quote was refused: the PDF text had "AI- enabled".
+    - Run 3 was cancelled to restart with the fixes.
+- **Fixes:**
+  - the skip rule and report slots (the user's decision);
+  - routes from START to every member and to FINISH;
+  - `required_tools`;
+  - argument names in bad-argument errors;
+  - one correction for a reply after a refused check;
+  - the quote check forgives line-break hyphens and U+FFFD.
+- **Command:** `python -m pytest tests -q -p no:cacheprovider`
+- **Result:** 171 passed, plus the 2 known Topic Explorer failures (173 tests; first recorded as 172 passed).
+- **Notes:** details and next steps are in `RESEARCH_SQUAD_REDESIGN_PLAN.md`, "Phase 5".
+
 ### 2026-12-12 — Research Squad redesign (phases 1 to 4)
 - Command: `python -m pytest tests -q -p no:cacheprovider`
 - Result: 162 passed, 2 failed. The 2 failures predate this work: `tests/test_topic_explorer.py`'s
@@ -164,6 +231,7 @@ Use this format:
 | Document | Covers |
 | :--- | :--- |
 | [../orchestration/LESSONS_orchestration.md](../orchestration/LESSONS_orchestration.md) | Lead and Manager runs: the first Manager runs (2026-12-08), the handoff, squad metrics, Literature Review's checked graph, its first four test runs with times and context sizes (2026-12-09), the repeat rule, and the open fixes |
+| [RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md](RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md) | The rebuilt Research Squad's five live runs (2026-12-13): why none produced a useful report, what was fixed, and what is open |
 | [WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md](WEBPAGE_DEVELOPER_SQUAD_LEARNINGS.md) | Real Webpage Developer runs (2026-12-05): working folders and permissions, reading supplied content, scripted runs. Some file paths in it predate later moves. |
 | FLASK_SQUAD_LEARNINGS.md | The Python Flask squad that first proved fixed skill commands (2026-12-04). The application guide links it, but the file is missing. |
 | SKILL_SOFTWARE_SQUAD_LEARNINGS.md | What building the Skill Software Squad taught, and a recipe for the next skills squad. The application guide links it, but the file is missing. |
@@ -559,8 +627,88 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       - Make a member's result fixed lines that a check tool can accept, and count the task only when the check
         accepted them, rather than asking a model whether the work is done.
       - Don't offer a way out such as a BLOCKED ending. The check's problems tell the member what to fix.
-    - **Status:** addressed offline 2026-12-12, not yet confirmed live. The Research Squad was rebuilt
-      (application guide, "Research Squad"; `RESEARCH_SQUAD_REDESIGN_PLAN.md`). Novous runs each subtopic's
-      planned calls; the Web Researcher, PDF Reader and Evidence Summarizer each check their own lines with a
-      check tool; the Lead writes only an abstract of what failed; and a Report Writer micro agent writes the
-      report from accepted notes. Tests: `tests/test_research_flow.py` and `tests/test_research_pipeline.py`.
+    - **Status:** addressed offline 2026-12-12. The Research Squad was rebuilt (application guide, "Research
+      Squad"; `RESEARCH_SQUAD_REDESIGN_PLAN.md`). Novous runs each subtopic's planned calls; the Web Researcher,
+      PDF Reader and Evidence Summarizer each check their own lines with a check tool; the Lead writes only an
+      abstract of what failed; and a Report Writer micro agent writes the report from accepted notes. Tests:
+      `tests/test_research_flow.py` and `tests/test_research_pipeline.py`.
+    - **Live, 2026-12-13 (phase 5, runs 1 to 4):** the planned calls ran every time, and no member wrote
+      BLOCKED. The members' failures moved to their own lines and checks (lesson 33). In run 4 the PDF Reader's
+      and the Summarizer's lines were accepted, but the Web Researcher failed most of its tasks.
+33. **Check the evidence strictly and the layout loosely, and repeat the problems in every correction.**
+    - **Seen in:** Research Squad live runs 3 and 4 (2026-12-13; `RESEARCH_SQUAD_REDESIGN_PLAN.md`, Phase 5).
+      The members had read real pages and PDFs, but the checks refused their lines for layout alone:
+      - a quote copied correctly from a PDF that reads "AI- enabled";
+      - a header written over two lines;
+      - `PAGE <url>` without `W1`, and `DOC <url>` without `D1`;
+      - a literal `\n` in a quote.
+      mistral-nemo also lost sight of a check's problems after one more tool call. With one correction a turn,
+      its turns ended after 6 of their 20 rounds.
+    - **Lesson:**
+      - A check tool should be strict about what proves the work: the link was read, the quote is in what was
+        read, the page number is right.
+      - It should repair what code can repair: number a line, join a split header, read `\n` as a space.
+      - A correction should repeat the check's problems, and a member with rounds left should get more than one.
+      - A tool argument a small model often leaves out should have a useful default. `find_in_page` with no terms
+        now gives the start of the page, where it used to give an error, 16 times in one round.
+    - **Status:** addressed 2026-12-13 (`tools/research_checks.py`, `Agent.MAX_CHECK_CORRECTIONS`,
+      `find_in_page`), with tests. Live run 5 checks it.
+34. **Skipping a failing member is not enough; stop it.**
+    - **Seen in:** Research Squad live run 4 (2026-12-13). The skip rule moved each failure on to the next
+      subtopic, so the squad sent the failing Web Researcher to every subtopic. After 34 minutes it had 3 weak
+      notes.
+    - **Lesson:** a rule that moves past one failure also needs a limit on repeated failures. Otherwise a
+      member that cannot do its job is tried on everything, until the time runs out.
+    - **Status:** addressed 2026-12-13. A member that fails 2 tasks in a row gets no more tasks in the run (the
+      user's rule).
+35. **A model without tool support needs its calls and results in plain messages.**
+    - **Seen in:** `gemma3:12b`, the user's choice for the Web Researcher (2026-12-13). Ollama refuses a request
+      with tools for it ("does not support tools"), and its chat template drops `tool` messages, so a result sent
+      that way never reaches the model.
+    - **Lesson:** check a model's capabilities (`/api/show`) before giving it a tool-using job. Without `tools`,
+      send no tool schemas, ask for calls as JSON text, and return results as user messages.
+    - **Status:** addressed 2026-12-13 in `Agent._chat_with_tools` and `Agent.observe`; a smoke test against
+      the real model passed.
+36. **A standalone diagnostic cannot judge a check that reads the run context.**
+    - **Seen in:** a 3× live Agent Diagnostics run of the Web Researcher (discovery-agent, `gemma3:12b`,
+      2026-12-19). The model opened its pages first, called `check_web_results` 2–4 times a run and invented
+      nothing, yet every run ended `rounds_exhausted`: the checker answered "you did not read <url>" for pages the
+      agent had just read. `check_web_results` (and `check_pdf_results`, `check_evidence_notes`) read the task's
+      tool results from the orchestration telemetry bus (`_run_results()` → `telemetry_bus.current_context()`),
+      which the standalone diagnostics harness never sets, so the checker sees no evidence.
+    - **Lesson:** a diagnostic that runs an agent outside the orchestration engine cannot exercise a tool that
+      depends on the run context. Such a diagnostic gives these members a false negative on the check loop; test
+      them in a real squad run, or give the harness the evidence first (populate a run context, or route these
+      `@tool` checkers through the harness's evidence as micro-tool checks are). Generalises lesson 8.
+    - **Status:** addressed 2026-12-19. `tools/research_checks.py` now offers `capture_evidence()` (a context
+      manager + `TOOL_RESULT_HOOKS` hook) that feeds the harness's own collected tool results to the `@tool`
+      checkers when no run context is set; `agent_diagnostics/logic_agent_diagnostics.py` wraps member and micro
+      turns in it. A re-run (diagnostic `49815c6a`) then had `check_web_results` accept in all 3 runs. See
+      [RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md](RESEARCH_SQUAD_LIVE_RUN_FINDINGS.md) ("Testing discovery in isolation",
+      2026-12-19) and
+      [AGENT_DIAGNOSTICS_STABILITY_CONTROL_PLAN.md](AGENT_DIAGNOSTICS_STABILITY_CONTROL_PLAN.md).
+37. **Divide the Web Researcher's work: code opens the pages, the model only chooses.**
+    - **Seen in:** Research Squad live runs 1–5 (2026-12-13). The Web Researcher's one task was ~10–20 model calls
+      (open each page → judge → hand-copy the exact url/title/quote → format with ids → cover every suggested URL →
+      check → fix → re-check). On the slow local model the check loop ran out of rounds before the research was
+      done. Decomposition built and live-validated 2026-12-19.
+    - **Lesson:** split the task along the code/model line (as Topic Explorer does, lessons 27 & 32), not into more
+      model sub-agents. Novous now opens the suggested and found web pages in code (`logic_topic_plan.open_pages`),
+      shows the member numbered pages with lettered passages, and the member writes one short `PICK <n> <letter>` /
+      `SKIP <n> <why>` line per page. `check_web_results` builds every url, title and quote from the chosen passage,
+      so the model copies nothing and the exact-string and coverage burdens disappear. ~15 model calls become ~2.
+    - **Live validation (in-process, real `gemma3:12b`, real network, 2026-12-19):** `check_web_results` accepted
+      the model's choices in a single ~6 s round, where the old design hit `rounds_exhausted`. Two bugs the
+      fake-site integration test could not surface showed up here and were fixed:
+      1. the task brief was recorded *before* `open_pages` ran, so its `candidates` were empty and the check could
+         not read them — the brief is now recorded *after* the pages are opened (it is still the member's latest
+         brief, so `task_results` still scopes the task correctly);
+      2. the model writes sloppy choice lines (`CHOICES [2] PICK b` — a repeated header word, the page number in
+         brackets) — `research_checks._norm_choice_line` now normalises these, and a concrete `"PICK 1 a"` example
+         in the prompt stopped the prefixing. A page chosen twice (one PICK, one SKIP) is still refused, by design.
+    - **Lesson (method):** a run-context feature like this cannot be exercised by the standalone diagnostic (it does
+      not run `open_pages`); validate it with an in-process run of the real engine + model, or a live Manager run.
+    - **Status:** addressed 2026-12-19 (`orchestration/logic_orchestration.py` brief order; `logic_topic_plan.py`
+      `open_pages` + CHOICES section; `tools/research_checks.py` normaliser + `check_web_choices`;
+      `library/squads/research-squad/discovery-agent.yaml`), with tests (142 in the research + diagnostics suites)
+      and a passing in-process live run.

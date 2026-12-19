@@ -28,6 +28,81 @@ File Manager, and MCP Servers. Run Inspector (`/run-inspector`) shows a run's ti
 scratchpad, artifacts, routing, and final answer. Squad Python runs use the isolated code execution
 component.
 
+## Agent Diagnostics & Stability Control
+
+Agent Diagnostics & Stability Control tests one subagent or micro agent on a user-supplied assignment.
+Open `/agent-diagnostics` on the running Novous server, or select a subagent in Squad Developer and choose
+**Diagnose selected agent**. Select an attached micro agent and choose **Diagnose** to test it separately.
+The page identifies a saved definition or an unsaved subagent snapshot; testing never saves the squad.
+
+The design guide is one job per agent, with an explicit input, output and boundary. Several tool calls can
+support that one job; unrelated jobs belong in another agent or in code. The tentative one-job review is
+model-generated guidance, not automatic enforcement.
+
+### Prepare and run a test
+
+1. Select the agent. Its stated job, available tools and default model appear at the top; expand **Agent prompt**
+   to see the prompt. Available tools are not necessarily tools it will actually use.
+2. Optionally select **Suggest test cases**. The local model infers input/output contracts and proposes normal,
+   missing-input, tool-error and misleading-evidence examples. These are fictional, unverified suggestions;
+   they can be wrong or not applicable. Open **Review or correct inferred contracts** to edit the contracts and
+   regenerate the examples. Choose **Use this suggestion** only after reviewing it.
+3. Enter or edit **Task for the agent**, **Input / work to examine**, and optional **Expected output guidance**.
+   The guidance is sent to the agent; it is not an automatic assertion. Squad objective and other context are
+   optional advanced inputs and are not automatically inserted when opening a new diagnostic. Existing saved
+   cases retain their context, and advanced settings open when that context is present.
+4. Optionally use **Check model and tools**. It calls a harmless in-memory tool and checks whether the model
+   reads its unique result, reporting native tool calls or text fallback. It does not validate the selected
+   agent's work, skill commands or micro-agent JSON handling.
+5. In **Advanced settings and simulated tools**, configure fixtures, micro-agent evidence, model, timeout,
+   repeats and optional expectations. Then choose **Run diagnostic**. Save cases for reuse; completed runs
+   are available in **Saved runs**.
+
+### Simulated tools and results
+
+Simulated mode is the default: external subagent tools, external micro-agent tools and skill commands are
+replaced by exact fixtures. A fixture is a JSON object with a `tool` name, an `args` object, and a string
+`result`; both the tool name and all arguments must match the call. For example, the following is an
+illustrative fixture for a hypothetical `search` tool; adapt it to the selected agent's actual tool and call:
+
+```json
+[
+  {"tool": "search", "args": {"query": "example"}, "result": "A simulated search result."}
+]
+```
+
+An unmatched call is an error rather than a real tool call. Built-in micro checks operate on supplied
+diagnostic evidence. For example, enter the following in **Micro-agent evidence** for a checker examining a
+fictional `find_in_page` call. Here `args` is a string containing JSON:
+
+```json
+[
+  {"tool": "find_in_page", "content": "page text", "args": "{\"url\":\"https://example.com\"}"}
+]
+```
+
+This is supplied test evidence, not a real page retrieval. A simulated check response is not proof that the
+real checker validated a claim.
+
+Each attempt shows the input actually sent, output, tool calls and their arguments/results, runtime problems,
+model request count, check corrections and elapsed time. The full trace is expandable. Execution status and
+expectation status are separate: optionally check an expected execution status and/or whether output contains
+specified text. With neither, the result is **unassessed**. A matching status or substring is not a full
+quality or evidence check.
+
+### Safety and limitations
+
+Live mode requires confirmation and may access the network, modify files or execute skills. Neither mode is an
+OS sandbox. The selected model still runs in simulated mode. Cancellation and timeouts are cooperative: a live
+tool or skill already executing cannot be forcibly interrupted. Only one diagnostic run, suggestion request or
+model check is accepted at a time.
+
+Cases and completed runs are local JSON under gitignored `agent_diagnostics/data/` and can contain private
+prompts, evidence and results. The test reuses agent runtimes but does not run the Lead, squad-specific
+preparation or post-processing, or attached micro agents. Test those independently, then validate real handoffs
+and squad behavior in a squad run. See the [component README](../agent_diagnostics/README_agent_diagnostics.md)
+and [diagnostics plan](AGENT_DIAGNOSTICS_STABILITY_CONTROL_PLAN.md).
+
 ## Research Squad
 
 The Research Squad (`library/squads/research-squad/`) researches a topic and writes a report that gives every
@@ -37,7 +112,7 @@ code does the mechanical steps, and each member has one job per task, for one su
 | Member (id) | Its one job | Its tools | Its output |
 | --- | --- | --- | --- |
 | Research Squad Lead (`research-squad-lead`) | Reads the plan review and the progress table, and sends the next task copied from the table. At the end it writes only an abstract of what failed. | none | tasks; the ABSTRACT |
-| Web Researcher (`discovery-agent`) | Works through the search results Novous already ran for the subtopic and its suggested URLs. Searches within start and search pages, follows links to articles and PDFs, and searches its own way when the planned searches found nothing. | `find_in_page`, `page_links`, `scrape_urls`, `internet_Search_URL_finder`, `factual_lookup`, `check_web_results` | WEB RESULTS lines |
+| Web Researcher (`discovery-agent`, on `gemma3:12b`, which writes its tool calls as JSON text) | Works through the search results Novous already ran for the subtopic and its suggested URLs. Searches within start and search pages, follows links to articles and PDFs, and searches its own way when the planned searches found nothing. | `find_in_page`, `page_links`, `scrape_urls`, `internet_Search_URL_finder`, `factual_lookup`, `check_web_results` | WEB RESULTS lines |
 | PDF Reader (`document-processing-agent`) | Opens the subtopic's waiting PDFs, searches inside each one for the phrase and reads the matching pages. Reports scans, password-protected files and files that are too large. | `open_pdf`, `find_in_pdf`, `read_pdf_pages`, `check_pdf_results` | PDF RESULTS lines |
 | Evidence Summarizer (`analysis-agent`) | Reads only the accepted results, keeps the relevant and credible ones, and summarizes each in its own words with one exact quote, or names a gap. | `check_evidence_notes` | NOTES lines |
 | Report Writer (`research-report-writer`, a micro agent of role `editor`) | At the finish, turns one subtopic's accepted notes into a report section, each fact followed by its URL. | none | report sections |
@@ -53,23 +128,45 @@ code does the mechanical steps, and each member has one job per task, for one su
    `site:`), and PDF links go to the PDF queue.
 3. **Each member gets a section built in code:**
    - the Web Researcher: what each call found, and the suggested URLs;
-   - the PDF Reader: the PDF queue, 3 to 5 per subtopic (`max_pdfs_per_subtopic`, default 4); PDFs over the cap
-     are listed as not read;
+   - the PDF Reader: the PDF queue, 3 to 5 per subtopic (`max_pdfs_per_subtopic`: 3 in `squad.json`, default
+     4); PDFs over the cap are listed as not read;
    - the Summarizer: each accepted source with its quotes and up to 1,500 characters of what was read (12,000 in
      all).
 4. **Checked lines.** A member calls its check tool with its lines until it returns `ok: true`, then replies with
    those lines. A check tool accepts a URL, title, page number or quote only when it is in a tool result of this
    task. A task counts only when its check accepted the lines for its subtopic; otherwise it fails with the
    check's problems.
+   - Each member's `required_tools` is its check tool. A turn that never calls it gets one correction. A reply
+     while the check's last answer was `ok: false` is sent back up to 3 times a turn, each time with the check's
+     problems (`Agent.MAX_CHECK_CORRECTIONS`).
+   - The checks forgive layout when the evidence is right: a PAGE or DOC line without its id, a header written
+     over two lines or without its id, a literal `\n` in a quote, PDF line-break hyphens ("AI- enabled") and
+     unreadable characters.
+   - The Web Researcher's lines need at least one PAGE line, or a line for one of the links the searches found:
+     NOTHING lines for the start pages alone are not enough.
 5. **The Lead** sees "Research plan and progress": a plan review (sizes, start and search pages, weak spots) and
    one row per subtopic with its next task. The order is: web, then PDFs while any wait, then the summary once a
    source is accepted. A subtopic that found nothing gets one web retry ("search it your own way"), then becomes
    a gap. Each step gets at most 2 tasks per subtopic.
+   - Novous refuses a task that is not a row's next task and names the one to send, and refuses a finish while a
+     row has a task a member can still take. When all the Lead's decisions are refused, Novous sends the first
+     open task itself.
+   - **A failed member is skipped** for that subtopic (the user's rule): its row moves on to the next member's
+     work. The graph has routes from START to every member and to FINISH, so a failure never leaves the Lead
+     without a member to send.
+   - **A member that fails 2 tasks in a row is stopped** for the rest of the run (the user's rule,
+     `STOP_AFTER_FAILURES`). The rows move on without it, so a run with a failing member ends early.
 6. **The report.** When every subtopic has notes or is a gap, the Lead finishes and writes only the ABSTRACT.
    Novous runs the Report Writer once per subtopic that has notes. A section that drops a note's URL, or adds a
    link or number the notes lack, is not used, and the notes are shown instead. Code assembles the RESEARCH
    REPORT: ABSTRACT, FINDINGS by reading, SOURCES and COVERAGE. The report is the run's final answer, an
    artifact, and the work that the Manager hands on and that Save to file writes.
+   - Under each subtopic the report has a slot line for each member that gave nothing: `[skipped] <member>: <why>`
+     (its task failed, in one line), `[empty] ...` (it ran and found nothing) or `[not reached] ...`.
+7. **Limits.** The squad's run stops at 2700 s (`run_timeout_s`, inside the Manager's 3600 s cap for the node)
+   or 40 cycles. It then still writes the report, and the run ends `incomplete`. In a Manager run that report is
+   kept as the deliverable, and the Manager does not send the Research Squad again, because a rerun would stop at
+   the same limit (the user's rule, `SquadStoppedAtLimit`). The Manager's run then ends `incomplete`.
 
 **Saved PDFs.** Each PDF that `open_pdf` reads during a run is saved in the file manager's folder, under
 `research_pdfs/<topic>_<date>/<subtopic>_<title>.pdf`. A file is never overwritten, and SOURCES gives each saved

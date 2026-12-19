@@ -7,7 +7,9 @@ page and quote a member reports must be in a tool result:
 
 - check_web_results, for the Web Researcher (discovery-agent): WEB RESULTS lines. Every PAGE was read in
   this task and its title and quote are in what was read; every PDF link appeared in a tool result of
-  this task; every NOTHING link was opened; every suggested URL of the task is reported.
+  this task; every NOTHING link was opened; every suggested URL of the task is reported; and when the
+  planned searches found links, at least one PAGE line or one of those links is reported (live run 4:
+  three NOTHING lines for start pages were accepted though none of the 10 links found was opened).
 - check_pdf_results, for the PDF Reader (document-processing-agent): PDF RESULTS lines. Every DOC was
   opened in this task and each "p.N" quote is on page N as the PDF tools returned it; every PDF waiting
   for the task is reported.
@@ -18,8 +20,12 @@ page and quote a member reports must be in a tool result:
 
 "This task" starts at the task brief Novous records when it hands the member a task: a tool result named
 research_task_brief whose content is JSON {topic, subtopic, phrase, reading?, role, urls: [{url, label}],
-pdfs: [{url, found_on}], never_use: [domain]} (orchestration/logic_topic_plan.brief). Without one, all of
-the member's tool results count.
+found?: [{url, title}], pdfs: [{url, found_on}], never_use: [domain]} (orchestration/logic_topic_plan.brief;
+found is the web links the planned searches found). Without one, all of the member's tool results count.
+
+The checks forgive layout a small model gets wrong while its evidence is right (live run 4): a PAGE or DOC
+line without its id (Novous numbers it), a header written over two lines ("WEB RESULTS", then "S1.2") or
+without its id when the brief names the subtopic, and a quote with a literal "\\n" for a line break.
 
 The checks are plain functions over a list of tool results (check_web_lines, check_pdf_lines,
 check_note_lines, accepted_sources, accepted_notes) for tests and Novous code; the tools add the
@@ -29,13 +35,16 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from core_engine.interface_core_engine import tool
+from core_engine.interface_core_engine import TOOL_RESULT_HOOKS, tool
 from novous_steps import interface_novous_steps as novous_steps
 
 BRIEF_TOOL = "research_task_brief"
+SEARCH_TOOL = "internet_Search_URL_finder"
 WEB_CHECK, PDF_CHECK, NOTES_CHECK = "check_web_results", "check_pdf_results", "check_evidence_notes"
 PDF_TOOLS = ("open_pdf", "find_in_pdf", "read_pdf_pages")
 READ_TOOLS = ("scrape_urls", "find_in_page", "page_links", *PDF_TOOLS)
@@ -49,6 +58,10 @@ WEB_FORMAT = ('WEB RESULTS S1.1\n'
               'PAGE W1 <url> | <title> | "<exact passage from the page, at least 5 words>"\n'
               'PDF <url> | <where you found the PDF link>\n'
               'NOTHING <url> | <why: what the page held, or the error the tool gave>')
+CHOICE_FORMAT = ('CHOICES S1.1\n'
+                 'PICK <page number> <passage letter>   (a page about the subtopic; that passage becomes its quote)\n'
+                 'SKIP <page number> <why the page has nothing useful>\n'
+                 '(give one PICK or SKIP for every page Novous opened for you)')
 PDF_FORMAT = ('PDF RESULTS S1.1\n'
               'DOC D1 <url> | <title> | p.3 "<exact passage from page 3>" | p.7 "<exact passage from page 7>"\n'
               'NOTHING <url> | <why: the error open_pdf gave, or that no page is about the subtopic>')
@@ -57,11 +70,15 @@ NOTES_FORMAT = ('NOTES S1.1\n'
                 'NOTE D1 p.3 | <summary> | "<exact quote from page 3>"\n'
                 'GAP <why no source is useful>   (only when there is no NOTE)')
 
-_HEADER = re.compile(r"^(WEB RESULTS|PDF RESULTS|NOTES)\s*:?\s*(S\d+(?:\.\d+)?)\b", re.IGNORECASE)
-_PAGE = re.compile(r"^PAGE\s+(W\d+)\s+(\S+)\s*\|(.*)\|(.*)$", re.IGNORECASE)
+_HEADER = re.compile(r"^(WEB RESULTS|PDF RESULTS|NOTES)\b\s*:?\s*(S\d+(?:\.\d+)?)?\b", re.IGNORECASE)
+_BARE_ID = re.compile(r"^S\d+(?:\.\d+)?$", re.IGNORECASE)
+_PAGE = re.compile(r"^PAGE\s+(?:(W\d+)\s+)?(\S+)\s*\|(.*)\|(.*)$", re.IGNORECASE)
 _PDF = re.compile(r"^PDF\s+(\S+)\s*(?:\|\s*(.*))?$", re.IGNORECASE)
 _NOTHING = re.compile(r"^NOTHING\s+(\S+)\s*(?:\|\s*(.*))?$", re.IGNORECASE)
-_DOC = re.compile(r"^DOC\s+(D\d+)\s+(\S+)\s*\|(.*)$", re.IGNORECASE)
+_CHOICE_HEADER = re.compile(r"^CHOICES\b\s*:?\s*(S\d+(?:\.\d+)?)?", re.IGNORECASE)
+_PICK = re.compile(r"^PICK\s+(\d+)\s+([A-Za-z])\b", re.IGNORECASE)
+_SKIP = re.compile(r"^SKIP\s+(\d+)\b\s*\|?\s*(.*)$", re.IGNORECASE)
+_DOC = re.compile(r"^DOC\s+(?:(D\d+)\s+)?(\S+)\s*\|(.*)$", re.IGNORECASE)
 _PASSAGE = re.compile(r"^p(?:age)?\.?\s*(\d+)\s*:?\s*(.+)$", re.IGNORECASE)
 _NOTE = re.compile(r"^NOTE\s+([WD]\d+)(?:\s*,?\s*p(?:age)?\.?\s*(\d+))?\s*\|(.*)\|(.*)$", re.IGNORECASE)
 _GAP = re.compile(r"^GAP\b\s*:?\s*(.*)$", re.IGNORECASE)
@@ -178,6 +195,27 @@ def build_evidence(results: Iterable[Any]) -> Evidence:
     return evidence
 
 
+def search_links(task: Iterable[Any], never_use: Iterable[str] = ()) -> set[str]:
+    """The web links (not PDFs) that the searches of this task found, in plain_url form: the planned calls Novous
+    ran for the subtopic. A site: search answered by the Wikipedia fallback found nothing (logic_topic_plan)."""
+    links: set[str] = set()
+    for result in task:
+        if getattr(result, "tool", "") != SEARCH_TOOL:
+            continue
+        data, args = _json(result.content), _json(getattr(result, "args", "")) or {}
+        if not isinstance(data, dict):
+            continue
+        if data.get("result_source") == "wikipedia" and "site:" in str((args if isinstance(args, dict) else {})
+                                                                         .get("search_term") or ""):
+            continue
+        for item in data.get("results") or []:
+            url = str(item.get("url") or "") if isinstance(item, dict) else ""
+            if url.startswith("http") and not plain_url(url).split("?")[0].endswith(".pdf") \
+                    and not _never_use(url, never_use):
+                links.add(plain_url(url))
+    return links
+
+
 def task_results(results: Iterable[Any], agent: str = "") -> tuple[dict[str, Any] | None, list[Any]]:
     """(the member's latest task brief or None, its tool results since that brief)."""
     mine = [r for r in results if not agent or not getattr(r, "agent", "") or r.agent == agent]
@@ -212,8 +250,36 @@ def _clean(line: str) -> str:
     return re.sub(r"^(?:[-•>]\s*|\d+[.)]\s+)", "", line).strip()
 
 
+def _text_lines(lines: Any) -> list[str]:
+    """The cleaned, non-empty lines. A header written over two lines ("WEB RESULTS", then "S1.2") is joined."""
+    text = [_clean(line) for line in _as_text(lines).splitlines() if _clean(line)]
+    found = _HEADER.match(text[0]) if text else None
+    if found and not found.group(2) and len(text) > 1 and _BARE_ID.match(text[1]):
+        text[0:2] = [f"{found.group(1)} {text[1]}"]
+    return text
+
+
+def _next_id(prefix: str, ids: set[str]) -> str:
+    """The first free id (W1, W2, ... or D1, D2, ...) for a line written without one."""
+    number = 1
+    while f"{prefix}{number}" in ids:
+        number += 1
+    return f"{prefix}{number}"
+
+
 def _unquote(text: str) -> str:
-    return text.strip().strip("\"“”'‘’").strip()
+    # A literal "\n" (backslash, n) is a line break the model escaped by hand (live run 4).
+    return text.replace("\\n", " ").strip().strip("\"“”'‘’").strip()
+
+
+def _plain(text: Any) -> str:
+    """normalise, and forgiving of what PDF text extraction leaves (live run 3): a word broken at a line end
+    ("AI- enabled", "deploy- ment") matches the word written whole, and an unreadable character (U+FFFD) or an
+    apostrophe is left out on both sides, so a quote's "Administration's" matches the text's "Administration",
+    U+FFFD, "s"."""
+    value = novous_steps.normalise(str(text or "").replace("\\ufffd", "\ufffd"))
+    value = re.sub(r"(?<=\w)-\s*(?=\w)", "", re.sub("[\ufffd']", "", value))
+    return " ".join(value.split())
 
 
 def _quote_problem(quote: str, source_text: str, where: str) -> str:
@@ -222,8 +288,8 @@ def _quote_problem(quote: str, source_text: str, where: str) -> str:
         return f"The quote for {where} is too short: copy at least {MIN_QUOTE_WORDS} words exactly as the tool returned them."
     if len(quote) > MAX_QUOTE_CHARS:
         return f"The quote for {where} is longer than {MAX_QUOTE_CHARS} characters: copy one or two sentences."
-    plain = novous_steps.normalise(source_text)
-    pieces = [novous_steps.normalise(piece) for piece in re.split(r"\s*(?:…|\.\.\.)\s*", quote)]
+    plain = _plain(source_text)
+    pieces = [_plain(piece) for piece in re.split(r"\s*(?:…|\.\.\.)\s*", quote)]
     if not plain or not all(piece in plain for piece in pieces if piece):
         return (f"The quote for {where} is not in what the tools returned for that link: "
                 f"copy its exact words from the tool result.")
@@ -253,6 +319,11 @@ def _header(lines: list[str], name: str, brief: dict[str, Any] | None, problems:
     if not found or found.group(1).upper() != name:
         problems.append(f"Start with the line {name} <subtopic id>, for example {name} {wanted or 'S1.1'}.")
         return wanted
+    if not found.group(2):
+        # No id on the header: the task brief names the subtopic, so the lines are about that one.
+        if not wanted:
+            problems.append(f"Write the subtopic id on the first line, for example {name} S1.1.")
+        return wanted
     subtopic = found.group(2).upper()
     if wanted and subtopic != wanted:
         problems.append(f"This task is about {wanted}, not {subtopic}: write {name} {wanted}.")
@@ -279,12 +350,102 @@ def _brief_urls(brief: dict[str, Any] | None, key: str) -> list[str]:
 
 # --- The checks, as plain functions --------------------------------------------------------------------
 
+_CHOICE_LEAD = re.compile(r"^\[?\s*(\d+)\s*\]?\s+(PICK|SKIP)\b\s*(.*)$", re.IGNORECASE)
+_CHOICE_BRACKET = re.compile(r"^(PICK|SKIP)\s*\[\s*(\d+)\s*\]\s*(.*)$", re.IGNORECASE)
+_REDUNDANT_NUM = re.compile(r"^\[?\s*\d+\s*\]?\s*\|?\s*")
+
+
+def _norm_choice_line(line: str) -> str:
+    """Rewrite a model's PICK/SKIP line into the canonical "PICK <n> <letter>" / "SKIP <n> <reason>", absorbing the
+    slips local models make: a repeated "CHOICES" header word on every line, the page number in brackets, and the
+    number written before the verb ("[2] PICK b") or twice ("[4] SKIP 4 ...")."""
+    s = re.sub(r"^CHOICES\b[:\s]*", "", line.strip(), flags=re.IGNORECASE).strip()
+    lead = _CHOICE_LEAD.match(s)
+    if lead:  # "[2] PICK b" / "2 SKIP ..." -> verb first, dropping a number repeated in the rest
+        rest = _REDUNDANT_NUM.sub("", lead.group(3).strip())
+        return f"{lead.group(2).upper()} {lead.group(1)} {rest}".strip()
+    bracket = _CHOICE_BRACKET.match(s)
+    if bracket:  # "PICK [2] b" -> "PICK 2 b"
+        return f"{bracket.group(1).upper()} {bracket.group(2)} {bracket.group(3).strip()}".strip()
+    return s
+
+
+def _is_choice_text(text: list[str]) -> bool:
+    """The member replied with PICK/SKIP choices (the fast path: Novous opened the pages) rather than WEB RESULTS."""
+    return any(_PICK.match(line) or _SKIP.match(line) or _CHOICE_HEADER.match(line)
+               or _PICK.match(_norm_choice_line(line)) or _SKIP.match(_norm_choice_line(line)) for line in text)
+
+
+def check_web_choices(text: list[str], brief: dict[str, Any] | None,
+                      candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Web Researcher's fast path: it chooses from the pages Novous already opened (brief['candidates']).
+    PICK <n> <letter> takes candidate n's passage <letter> as a source; SKIP <n> <why> drops it. Every candidate
+    must be chosen. Novous builds every URL, title and quote from the candidate, so the model copies nothing."""
+    subtopic = str((brief or {}).get("subtopic") or "")
+    letters = lambda cand: ", ".join(chr(ord("a") + i) for i in range(len(cand.get("passages") or [])))  # noqa: E731
+    problems: list[str] = []
+    pages: list[dict[str, Any]] = []
+    nothing: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for raw in text:
+        line = _norm_choice_line(raw)
+        pick, skip = _PICK.match(line), _SKIP.match(line)
+        if not pick and not skip:
+            # A header-only line (CHOICES S1.1) or a bare subtopic id is not a choice and not an error.
+            if _CHOICE_HEADER.match(raw) or _BARE_ID.match(line):
+                continue
+            problems.append(f'Line "{raw[:60]}" is not a PICK or SKIP line.')
+            continue
+        number = int((pick or skip).group(1))
+        if not 1 <= number <= len(candidates):
+            problems.append(f"There is no page {number}: the pages are numbered 1 to {len(candidates)}.")
+            continue
+        if number in seen:
+            problems.append(f"Page {number} is chosen twice: give one PICK or SKIP for each page.")
+        seen.add(number)
+        cand = candidates[number - 1]
+        if pick:
+            letter = pick.group(2).lower()
+            if cand.get("error") or not cand.get("passages"):
+                problems.append(f"PICK {number}: Novous could not read that page "
+                                f"({cand.get('error') or 'no passage about the subtopic'}); SKIP it instead.")
+                continue
+            index = ord(letter) - ord("a")
+            if not 0 <= index < len(cand["passages"]):
+                problems.append(f"PICK {number} {letter}: page {number} has no passage {letter}; "
+                                f"its passages are {letters(cand)}.")
+                continue
+            pages.append({"url": cand["url"], "title": cand.get("title", ""), "quote": cand["passages"][index]})
+        else:
+            reason = (skip.group(2) or "").strip()
+            if not reason:
+                problems.append(f"SKIP {number}: give a short reason after the number.")
+            nothing.append({"url": cand["url"], "reason": reason})
+    missing = [n for n in range(1, len(candidates) + 1) if n not in seen]
+    if missing:
+        problems.append(f"Choose every page Novous opened: PICK or SKIP page {', '.join(map(str, missing))}.")
+    if not candidates:
+        problems.append("Novous opened no pages for this subtopic; research it yourself and write WEB RESULTS lines.")
+    for index, page in enumerate(pages, 1):
+        page["id"] = f"W{index}"
+    out: dict[str, Any] = {"ok": not problems, "problems": problems, "subtopic": subtopic,
+                           "must_report": _brief_urls(brief, "urls"), "format": CHOICE_FORMAT}
+    if not problems:
+        out["accepted"] = {"subtopic": subtopic, "pages": pages, "pdfs": [], "nothing": nothing}
+    return out
+
+
 def check_web_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dict[str, Any]:
-    """check_web_results' verdict as data: {ok, problems, subtopic, accepted?, must_report}."""
+    """check_web_results' verdict as data: {ok, problems, subtopic, accepted?, must_report, format}.
+    When Novous has opened the subtopic's pages (brief['candidates']) and the member replied with PICK/SKIP
+    choices, the fast path (check_web_choices) is used; otherwise the member's own WEB RESULTS lines are checked."""
     brief, task = task_results(results, agent)
+    candidates = (brief or {}).get("candidates") or []
+    text = _text_lines(lines)
+    if candidates and _is_choice_text(text):
+        return check_web_choices(text, brief, candidates)
     evidence = build_evidence(task)
     must = _brief_urls(brief, "urls")
-    text = [_clean(line) for line in _as_text(lines).splitlines() if _clean(line)]
     problems: list[str] = []
     if not text:
         return {"ok": False, "problems": ["No lines were given yet."], "subtopic": (brief or {}).get("subtopic", ""),
@@ -292,9 +453,11 @@ def check_web_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dict
     subtopic = _header(text, "WEB RESULTS", brief, problems)
     never = (brief or {}).get("never_use") or []
     pages, pdfs, nothing, reported, ids = [], [], [], set(), set()
+    given = {m.group(1).upper() for line in text if (m := _PAGE.match(line)) and m.group(1)}
     for number, line in enumerate(text[1:] if _HEADER.match(text[0]) else text, 2):
         if found := _PAGE.match(line):
-            sid, url, title, quote = found.group(1).upper(), found.group(2), found.group(3).strip(), found.group(4)
+            sid = found.group(1).upper() if found.group(1) else _next_id("W", given | ids)
+            url, title, quote = found.group(2), found.group(3).strip(), found.group(4)
             key = plain_url(url)
             opened = evidence.opened.get(key)
             if sid in ids:
@@ -346,7 +509,13 @@ def check_web_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dict
     for url in must:
         if plain_url(url) not in reported:
             problems.append(f"The suggested URL {url} is not reported: open it and add a PAGE, PDF or NOTHING line.")
-    out: dict[str, Any] = {"ok": not problems, "problems": problems, "subtopic": subtopic, "must_report": must}
+    # The links the searches found: this task's own planned calls, or (on a later task) the brief's list.
+    found_links = search_links(task, never) | {plain_url(url) for url in _brief_urls(brief, "found")}
+    if found_links and not pages and not (found_links & reported):
+        problems.append(f"The searches found {len(found_links)} links for this subtopic, but you reported none of "
+                        "them: open the best ones with find_in_page and add a PAGE or NOTHING line for each.")
+    out: dict[str, Any] = {"ok": not problems, "problems": problems, "subtopic": subtopic, "must_report": must,
+                           "format": WEB_FORMAT}
     if not problems:
         out["accepted"] = {"subtopic": subtopic, "pages": pages, "pdfs": pdfs, "nothing": nothing}
     return out
@@ -357,16 +526,18 @@ def check_pdf_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dict
     brief, task = task_results(results, agent)
     evidence = build_evidence(task)
     must = _brief_urls(brief, "pdfs")
-    text = [_clean(line) for line in _as_text(lines).splitlines() if _clean(line)]
+    text = _text_lines(lines)
     problems: list[str] = []
     if not text:
         return {"ok": False, "problems": ["No lines were given yet."], "subtopic": (brief or {}).get("subtopic", ""),
                 "must_report": must}
     subtopic = _header(text, "PDF RESULTS", brief, problems)
     docs, nothing, reported, ids = [], [], set(), set()
+    given = {m.group(1).upper() for line in text if (m := _DOC.match(line)) and m.group(1)}
     for number, line in enumerate(text[1:] if _HEADER.match(text[0]) else text, 2):
         if found := _DOC.match(line):
-            sid, url = found.group(1).upper(), found.group(2)
+            sid = found.group(1).upper() if found.group(1) else _next_id("D", given | ids)
+            url = found.group(2)
             fields = [part.strip() for part in found.group(3).split("|")]
             title, parts = fields[0], [part for part in fields[1:] if part]
             key = plain_url(url)
@@ -484,7 +655,7 @@ def check_note_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dic
     """check_evidence_notes' verdict as data: {ok, problems, subtopic, sources, accepted?}."""
     results = list(results)
     brief, _ = task_results(results, agent)
-    text = [_clean(line) for line in _as_text(lines).splitlines() if _clean(line)]
+    text = _text_lines(lines)
     problems: list[str] = []
     subtopic = _header(text, "NOTES", brief, problems) if text else str((brief or {}).get("subtopic") or "")
     sources = accepted_sources(results, subtopic) if subtopic else []
@@ -542,8 +713,46 @@ def check_note_lines(lines: Any, results: Iterable[Any], agent: str = "") -> dic
 
 # --- The tools ---------------------------------------------------------------------------------------
 
+# --- Diagnostic evidence: let the Agent Diagnostics harness feed the checks its own tool results ------
+# The check tools normally read a squad run's tool results from the telemetry bus (_run_results). A
+# standalone diagnostic (agent_diagnostics) runs the member outside any run, so that bus is empty and the
+# checks wrongly report every page as "not read". While a diagnostic is active it sets this override to a
+# list the hook fills as the member's tools return, so the checks see what the member actually read. The
+# override is a ContextVar, so concurrent real runs, whose threads never set it, keep using the bus.
+_evidence_override: ContextVar[tuple[list, str] | None] = ContextVar("research_checks_evidence", default=None)
+
+
+@contextmanager
+def capture_evidence(agent: str = ""):
+    """While active (in this thread), the check tools read tool results captured here, not the telemetry bus."""
+    log: list = []
+    token = _evidence_override.set((log, agent))
+    try:
+        yield log
+    finally:
+        _evidence_override.reset(token)
+
+
+def _capture_tool_result(trace_id: str, agent_id: str, tool_name: str, args: Any, result_text: str) -> None:
+    """TOOL_RESULT_HOOK: record a tool result into the active diagnostic's evidence, if any (else a no-op)."""
+    override = _evidence_override.get()
+    if override is None or not str(result_text or "").strip():
+        return
+    try:
+        args_text = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        args_text = str(args)
+    override[0].append(novous_steps.ToolResult(str(tool_name or ""), str(result_text), args_text, str(agent_id or "")))
+
+
+TOOL_RESULT_HOOKS.append(_capture_tool_result)
+
+
 def _run_results() -> tuple[list[Any], str]:
     """This squad run's tool results and the calling agent's id; ([], '') outside a run."""
+    override = _evidence_override.get()
+    if override is not None:
+        return list(override[0]), override[1]
     try:
         from orchestration.interface_orchestration import telemetry_bus, tool_results  # lazy: above tools
 
@@ -568,8 +777,9 @@ def check_web_results(lines: str = "") -> str:
     lines: the line WEB RESULTS <subtopic id>, then one line per link: PAGE W1 <url> | <title> |
     "<exact passage>", PDF <url> | <where it was found>, or NOTHING <url> | <why>. Leave it empty to get
     the format and the URLs this task must report. ok is true only when every page was read in this
-    task, every title and quote is in what was read, and every suggested URL is reported; otherwise
-    problems says what to fix. It does not search or read pages.
+    task, every title and quote is in what was read, every suggested URL is reported, and, when there
+    is no PAGE line, one of the links the searches found is reported; otherwise problems says what to
+    fix. It does not search or read pages.
     Returns JSON: {ok, subtopic, problems?: [str], format?, must_report: [str], accepted?, next}.
     """
     results, agent = _run_results()
@@ -577,7 +787,7 @@ def check_web_results(lines: str = "") -> str:
     extra = {"subtopic": verdict["subtopic"], "must_report": verdict["must_report"]}
     if verdict["ok"]:
         extra["accepted"] = verdict["accepted"]
-    return _reply(verdict["ok"], verdict["problems"], WEB_CHECK, WEB_FORMAT, extra)
+    return _reply(verdict["ok"], verdict["problems"], WEB_CHECK, verdict.get("format", WEB_FORMAT), extra)
 
 
 @tool

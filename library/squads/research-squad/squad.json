@@ -25,7 +25,7 @@
         "max_calls": 12,
         "timeout_s": 900,
         "research_role": "pdf",
-        "max_pdfs_per_subtopic": 4
+        "max_pdfs_per_subtopic": 3
       },
       {
         "agent": "analysis-agent",
@@ -38,6 +38,18 @@
       [
         "START",
         "discovery-agent"
+      ],
+      [
+        "START",
+        "document-processing-agent"
+      ],
+      [
+        "START",
+        "analysis-agent"
+      ],
+      [
+        "START",
+        "FINISH"
       ],
       [
         "discovery-agent",
@@ -90,7 +102,7 @@
     ],
     "limits": {
       "max_cycles": 40,
-      "run_timeout_s": 5400
+      "run_timeout_s": 2700
     },
     "layout": {
       "research-squad-lead": {
@@ -102,8 +114,8 @@
         "y": 290.0
       },
       "discovery-agent": {
-        "x": 230.0,
-        "y": 290.0
+        "x": 443.0,
+        "y": 293.0
       },
       "document-processing-agent": {
         "x": 450.0,

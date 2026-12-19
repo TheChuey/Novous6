@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Diagnostics · Novous6</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/agent_diagnostics.css">
+</head>
+<body class="bg-dark text-light">
+  <div class="app-container">
+    <header class="navbar">
+      <div class="logo"><span class="logo-text">Novous6 <strong>Agent Diagnostics</strong></span></div>
+      <nav class="app-tabs" aria-label="Sections">
+        <a class="nav-btn" href="/orchestrator-manager">Orchestrator Manager</a>
+        <a class="nav-btn" href="/squad-developer">Squad Developer</a>
+        <a class="nav-btn active" href="/agent-diagnostics" aria-current="page">Diagnostics</a>
+        <button type="button" class="nav-btn" data-role="project-starter"
+                title="Open the Novous Project Manager desktop app">Project Starter</button>
+      </nav>
+    </header>
+    <main id="diagnostics" class="main-content"></main>
+  </div>
+  <script type="module" src="/static/js/agent_diagnostics.js"></script>
+  <script type="module" src="/static/js/project_starter.js"></script>
+</body>
+</html>

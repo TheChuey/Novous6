@@ -490,6 +490,8 @@ class AgentLibrary:
                 **({"remind_every_turn": bool(meta["remind_every_turn"])} if "remind_every_turn" in meta else {}),
                 **({"tool_reminder": str(meta["tool_reminder"])} if "tool_reminder" in meta else {}),
                 **({"require_tool_call": True} if meta.get("require_tool_call") else {}),
+                **({"required_tools": [str(tool) for tool in meta["required_tools"]]}
+                   if isinstance(meta.get("required_tools"), list) and meta["required_tools"] else {}),
             },
         )
 
@@ -955,6 +957,17 @@ class AgentTurnStopped(Exception):
 class Agent:
     MAX_TOOL_ROUNDS = 6
     MAX_TOOL_STATS = 20
+    MAX_CHECK_CORRECTIONS = 3   # replies sent back a turn while the required check tool still says ok: false
+    CHECK_PROBLEMS_SHOWN = 5
+    # Models Ollama refused tools for ("does not support tools"): they write calls as JSON text instead.
+    _TEXT_TOOL_MODELS: set = set()
+    TEXT_TOOL_INSTRUCTION = (
+        "## How to call a tool\n"
+        "To call a tool, reply with only a JSON object, and nothing else: "
+        '{"name": "<tool name>", "arguments": {"<argument>": "<value>"}}. '
+        "To call several tools at once, reply with a JSON list of such objects. "
+        "Novous runs the calls and sends you their results. When you are done with tools, reply with your answer "
+        "as plain text.")
     TOOL_FAILURE_KINDS = ("unknown_tool", "bad_arguments", "tool_error")
 
     def __init__(self, model: str | None, tools: List[Callable], profile: AgentProfile, session=None):
@@ -1328,8 +1341,74 @@ class Agent:
             else:
                 signature.bind(args)
         except TypeError as exc:
-            return str(exc)
+            # Small models guess argument names (query for terms): name the real ones and what was sent.
+            names = [name for name, param in signature.parameters.items()
+                     if param.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)]
+            sent = list(args) if isinstance(args, dict) else []
+            return (f"{exc}. Its arguments are: {', '.join(names) or '(none)'}"
+                    + (f"; you sent: {', '.join(map(str, sent))}" if sent else "") + ".")
         return None
+
+    @staticmethod
+    def _check_verdict(result: Any) -> bool | None:
+        """A check tool's answer ({ok, problems, ...}): True when it accepted, False when it refused, None when the
+        result is not a check's answer."""
+        data = result
+        if isinstance(result, str):
+            try:
+                data = json.loads(result)
+            except (json.JSONDecodeError, ValueError):
+                return None
+        if isinstance(data, dict) and isinstance(data.get("ok"), bool) and "problems" in data:
+            return data["ok"]
+        return None
+
+    def _chat_with_tools(self, round_index: int, estimate: int) -> dict:
+        """One round's model request. A model that Ollama says cannot take tools (gemma3, for one) is asked again
+        without them, told to write each call as JSON text, which _extract_text_tool_calls reads; the model is
+        remembered, so later turns skip the refused request."""
+        request = {"model": self.model, "messages": self.messages, "options": {"num_ctx": self.num_ctx}}
+        if self.model not in Agent._TEXT_TOOL_MODELS:
+            try:
+                return self._guarded_chat(round_index, estimate, **request,
+                                          tools=[self._ollama_schema(t) for t in self.tools.values()])
+            except AgentTurnStopped:
+                raise
+            except Exception as exc:
+                if "does not support tools" not in str(exc).lower():
+                    raise
+                Agent._TEXT_TOOL_MODELS.add(self.model)
+        self._add_text_tool_instruction()
+        return self._guarded_chat(round_index, estimate, **request)
+
+    def _add_text_tool_instruction(self) -> None:
+        """Once per conversation, on the system message: how to call a tool without native tool calls."""
+        if not self.messages or self.messages[0].get("role") != "system":
+            self.messages.insert(0, {"role": "system", "content": ""})
+        system = self.messages[0]
+        if self.TEXT_TOOL_INSTRUCTION not in str(system.get("content") or ""):
+            system["content"] = f"{system.get('content') or ''}\n\n{self.TEXT_TOOL_INSTRUCTION}".strip()
+
+    @staticmethod
+    def _check_problems(result: Any) -> list[str]:
+        """The problems a refusing check tool listed ([] when there are none or the result is not a check's)."""
+        try:
+            data = json.loads(result) if isinstance(result, str) else result
+        except (json.JSONDecodeError, ValueError):
+            return []
+        problems = data.get("problems") if isinstance(data, dict) else None
+        return [str(item) for item in problems] if isinstance(problems, list) else []
+
+    def _check_refused_correction(self, tool: str, problems: list[str] | None = None) -> str:
+        """The message an agent with require_tool_call gets after replying while its check tool's last answer was
+        ok: false (up to MAX_CHECK_CORRECTIONS a turn). It repeats the check's problems, which a small model loses
+        sight of after another tool call (live run 4), and ends with the agent's own tool_reminder."""
+        text = (f"{tool} has not accepted your lines yet: its last answer was ok: false. Fix every problem it "
+                f"listed, then call {tool} again with all your lines. Reply only after it returns ok: true.")
+        shown = (problems or [])[:self.CHECK_PROBLEMS_SHOWN]
+        if shown:
+            text += "\n\nIts problems:\n" + "\n".join(f"- {problem}" for problem in shown)
+        return f"{text}\n\n[Reminder] {self.tool_reminder}" if self.tool_reminder else text
 
     def act(self, tool_call: dict, origin: str) -> Any:
         from orchestration.interface_orchestration import telemetry_bus
@@ -1433,6 +1512,12 @@ class Agent:
 
     def observe(self, tool_name: str, result: Any) -> None:
         content = json.dumps(result) if not isinstance(result, str) else result
+        if self.model in Agent._TEXT_TOOL_MODELS:
+            # A model without tool support (gemma3) has a chat template that drops "tool" messages: the result
+            # would never reach it. It gets the result as a user message instead.
+            self.messages.append({"role": "user", "name": tool_name,
+                                  "content": f"Result of {tool_name}:\n{content}"})
+            return
         self.messages.append({"role": "tool", "name": tool_name, "content": content})
 
     def think(self, user_input: str) -> str:
@@ -1459,17 +1544,14 @@ class Agent:
         corrected = False
         required = self._active_required_tools()
         called_required, nudged = False, False
+        # A required check tool whose last answer refused the agent's lines (ok: false): a reply then gets a
+        # correction asking it to fix them and check again, up to MAX_CHECK_CORRECTIONS a turn (live run 4: one
+        # was not enough, and the turn ended after 6 of its 20 rounds).
+        refused_by, refused_problems, check_nudges = "", [], 0
         self.missed_required_tool = False
         for round_index in range(1, self.max_tool_rounds + 1):
             estimate = context_window.estimate_request(self.messages, self.tool_schema_text())
-            res = self._guarded_chat(
-                round_index,
-                estimate,
-                model=self.model,
-                messages=self.messages,
-                tools=[self._ollama_schema(t) for t in self.tools.values()],
-                options={"num_ctx": self.num_ctx}
-            )
+            res = self._chat_with_tools(round_index, estimate)
             msg = res["message"]
             self.messages.append(msg)
 
@@ -1494,6 +1576,12 @@ class Agent:
                         continue
                     self.missed_required_tool = True
                     self.note_failure("no_tool_call", "", "Replied again without calling any of its tools.")
+                elif refused_by and check_nudges < self.MAX_CHECK_CORRECTIONS and round_index < self.max_tool_rounds:
+                    check_nudges += 1
+                    self.note_failure("check_not_accepted", refused_by, f"Replied while {refused_by} refused its lines.")
+                    self.messages.append({"role": "user",
+                                          "content": self._check_refused_correction(refused_by, refused_problems)})
+                    continue
                 return self._format_rag_presenter_reply(content)
 
             if any(str((call.get("function") or {}).get("name") or "") in required for call in tool_calls):
@@ -1502,6 +1590,11 @@ class Agent:
             for call in tool_calls:
                 tool_name = call["function"]["name"]
                 result = self.act(call, origin)
+                if tool_name in required:
+                    verdict = self._check_verdict(result)
+                    if verdict is not None:
+                        refused_by = "" if verdict else tool_name
+                        refused_problems = [] if verdict else self._check_problems(result)
                 self.observe(tool_name, result)
 
         self.note_failure("rounds_exhausted", "", "Maximum tool rounds reached without a final answer.")

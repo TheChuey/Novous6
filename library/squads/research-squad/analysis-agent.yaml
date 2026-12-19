@@ -1,14 +1,18 @@
 id: analysis-agent
 name: Evidence Summarizer
-description: "Summarizes the accepted web and PDF sources of one subtopic per task in checked NOTES lines, each with an exact quote, or names the gap."
+description: Summarizes the accepted web and PDF sources of one subtopic per task
+  in checked NOTES lines, each with an exact quote, or names the gap.
 type: subagent
 mode: agent
 model: qwen2.5-coder:14b
 environment: workspace
 version: 2
 require_tool_call: true
+required_tools:
+- check_evidence_notes
 max_tool_rounds: 6
-tool_reminder: "Call check_evidence_notes with your NOTES lines until it returns ok true, then reply with those lines."
+tool_reminder: Call check_evidence_notes with your NOTES lines until it returns ok
+  true, then reply with those lines.
 remind_every_turn: true
 tools:
   - check_evidence_notes

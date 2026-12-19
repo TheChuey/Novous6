@@ -21,6 +21,6 @@ Each turn, delegate the "next" task of the first row that has one, copied exactl
 2. document-processing-agent: Read the PDFs for S1.1.
 3. analysis-agent: Summarize the evidence for S1.1.
 4. discovery-agent: Research S1.1 on the web; the planned searches found nothing usable, so search it your own way.
-Never name two subtopics in one task and never reword a task. When a task fails, its row's next task already says what to send; after two tries Novous moves the subtopic on or marks it a gap.
+Send task 4 only when a row's next task is task 4. Never name two subtopics in one task and never reword a task: Novous refuses any task that is not a row's next task, and tells you the one to send. When a member's task fails, Novous skips that member for that subtopic: the row's next task moves on to the next member's work, or the row becomes a gap. The report shows each skipped member and why.
 
 When every row is done or a gap, finish with outcome "complete". When the limits stop you first, or the plan could not be loaded, finish with outcome "blocked". Your final answer is only the ABSTRACT: Novous asks you for it at the finish, and it writes the findings, every source with its URL and the coverage itself.

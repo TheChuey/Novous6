@@ -96,6 +96,7 @@ export function renderSquadDeveloper(container, payload = null) {
   let draftTimer = null;
   let draftInFlight = null;
   let draftSaveFailed = false;
+  let saveError = null;  // the last "Save squad" failure, shown in the checks panel until the next edit or save
   let disposed = false;
 
   container.innerHTML = `
@@ -147,6 +148,8 @@ export function renderSquadDeveloper(container, payload = null) {
               <input type="checkbox" data-role="starter-on-click"> Squad Starter on click</label>
             <button class="btn btn-sm btn-primary" type="button" data-act="save">Save squad</button>
             <button class="btn btn-sm" type="button" data-act="test-run" title="Run the saved squad and watch its context live">Test run</button>
+            <button class="btn btn-sm" type="button" data-act="diagnose-agent"
+                    title="Test the selected sub-agent independently">Diagnose selected agent</button>
             <button class="btn btn-sm" type="button" data-act="micro-test"
                     title="Try a micro agent: it runs one tool and Python checks the call and the answer against the real result">Test micro agent</button>
           </div>
@@ -441,6 +444,7 @@ export function renderSquadDeveloper(container, payload = null) {
 
   function markDirty() {
     state.dirty = true;
+    saveError = null;  // a new edit supersedes the last save failure
     renderToolbar();
     renderOrder();
     renderChecks();
@@ -551,6 +555,7 @@ export function renderSquadDeveloper(container, payload = null) {
       const detail = await Api.getSquadFolder(squadId);
       if (disposed) return;
       const stored = detail.draft && !detail.dedicated_pipeline ? detail.draft : null;
+      saveError = null;  // a fresh squad starts without the previous one's save failure
       clearTimeout(draftTimer);
       draftTimer = null;
       Object.assign(state, {
@@ -1108,7 +1113,9 @@ export function renderSquadDeveloper(container, payload = null) {
       ...(state.skillCatalog.length ? { skillIds: allSkills(subagentSkillKinds()).map(skill => skill.id) } : {}),
     });
     const who = id => esc(agentById(id)?.agent.name || id);
-    box.innerHTML = errors.map(text => `<p class="sf-check is-error">${esc(text)}</p>`).join('')
+    const saveLine = saveError ? `<p class="sf-check is-error">Save failed: ${esc(saveError)}</p>` : '';
+    box.innerHTML = saveLine
+      + errors.map(text => `<p class="sf-check is-error">${esc(text)}</p>`).join('')
       + warnings.map(text => `<p class="sf-check is-warning">${esc(text)}</p>`).join('')
       + ready.map(issue => `<p class="sf-check is-${issue.level === 'warning' ? 'warning' : 'info'}">${who(issue.agentId)}: ${esc(issue.text)}${issue.fix
         ? ` <button class="btn btn-sm sf-fix" type="button" data-fix="${esc(JSON.stringify({ agent: issue.agentId, ...issue.fix }))}">${esc(issue.fix.label)}</button>`
@@ -1529,7 +1536,8 @@ export function renderSquadDeveloper(container, payload = null) {
         <p class="small">${esc(d.focus)}</p>
         <p class="small text-muted">Input: ${esc(d.input)} (up to ${d.max_items}) · Tools: ${d.tools.length ? esc(d.tools.join(', ')) : 'none'} ·
           Model: ${esc(d.model)} · Policy: ${d.policy.attempts} attempts, then ${esc(d.policy.on_exhausted)}</p>
-        <button class="btn btn-sm" type="button" data-act="micro-edit" data-micro-id="${esc(id)}">View / edit YAML, test</button></div>`;
+        <button class="btn btn-sm" type="button" data-act="micro-edit" data-micro-id="${esc(id)}">View / edit YAML, test</button>
+        <button class="btn btn-sm" type="button" data-act="diagnose-micro" data-micro-id="${esc(id)}">Diagnose</button></div>`;
     };
     return `<h3>${pair ? 'Micro pair' : 'Micro agent'}</h3>
       <p class="small text-muted">${pair
@@ -1635,6 +1643,10 @@ export function renderSquadDeveloper(container, payload = null) {
   inspector.addEventListener('click', async event => {
     const act = event.target.closest('button')?.dataset.act;
     if (!act || act === 'delete-selected') return;
+    if (act === 'diagnose-micro') {
+      openDiagnostics('micro', event.target.closest('button').dataset.microId);
+      return;
+    }
     if (act === 'micro-edit') { openMakerFor(event.target.closest('button').dataset.microId); return; }
     if (act === 'view-skill') { openSkillCode(event.target.closest('button').dataset.skillId); return; }
     if (act === 'micro-detach-at' && editable()) {
@@ -2154,6 +2166,7 @@ export function renderSquadDeveloper(container, payload = null) {
     try {
       const detail = await Api.saveSquadFolder(draft.id, savePayload(draft));
       if (disposed) return false;
+      saveError = null;
       Object.assign(state, { detail, draft: draftFromDetail(detail), dirty: false, busy: false, restored: null });
       const keep = state.selection;
       state.selection = keep?.type === 'node' && agentById(keep.id) ? keep : null;
@@ -2164,8 +2177,10 @@ export function renderSquadDeveloper(container, payload = null) {
       return true;
     } catch (error) {
       state.busy = false;
+      saveError = error.message;
       renderToolbar();
-      say(`Not saved: ${error.message}. Your changes are kept as a draft.`, 'danger');
+      renderChecks();  // keep the reason visible under the canvas, not only in the status line
+      say(`Save failed: ${error.message}. Your changes are kept as a draft.`, 'danger');
       scheduleDraftSave();
       return false;
     }
@@ -2185,6 +2200,17 @@ export function renderSquadDeveloper(container, payload = null) {
       openSquadScratchpad(started.trace_id, { view: 'context' });
     } catch (error) {
       say(`Could not start the run: ${error.message}`, 'danger');
+    }
+  }
+
+  function openDiagnostics(kind, id, definition = null) {
+    try {
+      sessionStorage.setItem('novous.agentDiagnostics.handoff', JSON.stringify({
+        kind, agent_id: id, squad_id: state.draft.id, objective: state.draft.objective || '', definition,
+      }));
+      window.location.assign('/agent-diagnostics');
+    } catch (error) {
+      say(`Could not open diagnostics: ${error.message}`, 'danger');
     }
   }
 
@@ -2228,6 +2254,17 @@ export function renderSquadDeveloper(container, payload = null) {
     // Needs no squad: it tests one micro agent on its own.
     if (act === 'micro-test') { openMicroToolTest(container, { models: state.models, defaultModel: state.defaultModel }); return; }
     if (!state.draft) return;
+    if (act === 'diagnose-agent') {
+      if (starterShowing()) starter.flush();
+      squadStarter?.flush();
+      const found = selectedAgent();
+      if (!found || found.isLead || found.agent.programmatic) {
+        say('Select a sub-agent to diagnose.', 'warning');
+        return;
+      }
+      openDiagnostics('subagent', found.agent.agent_id, state.dirty || !found.agent.exists ? found.agent : null);
+      return;
+    }
     if (act === 'discard-draft') { await discardDraft(); return; }
     if (act === 'convert') {
       state.draft.convertible = false;

@@ -118,6 +118,13 @@ class MemberOutOfRounds(RuntimeError):
     """A Lead squad member used every tool round without writing a result; the task fails."""
 
 
+class SquadStoppedAtLimit(RuntimeError):
+    """A Manager task whose squad stopped at its own run limit (time or cycles) with its deliverable built: the
+    Research Squad's report with blank slots. The task ends "incomplete", the squad counts as reached in the graph,
+    the Manager keeps the deliverable and does not send that squad again (the user's rule, 2026-12-13: a rerun
+    would hit the same limit)."""
+
+
 # A member reply that opens with BLOCKED (after optional Markdown marks such as ** or #).
 MEMBER_BLOCKED_RE = re.compile(r"\A[\s#>*_`\"'-]{0,6}BLOCKED\b")
 
@@ -2880,6 +2887,10 @@ class SubAgentRunner:
 
     TOKEN_FLUSH_SECONDS = 0.15
 
+    def build_profile(self, agent_id: str, meta: dict[str, Any], body: str) -> AgentProfile:
+        """Build the same profile used for a squad member without starting a squad run."""
+        return self._build_profile(agent_id, meta, body)
+
     def load_agent(self, agent_id: str) -> Tuple[dict[str, Any], str]:
         """Resolve a Markdown agent or a YAML sub-agent from library/ (nearest copy first)."""
         clean = agent_library.normalize_agent_id(agent_id)
@@ -2957,6 +2968,10 @@ class SubAgentRunner:
                 # The reminder text also ends the correction a require_tool_call agent gets.
                 **({"tool_reminder": reminder} if reminder and (reminded or required) else {}),
                 **({"require_tool_call": True} if required else {}),
+                # The tools that satisfy require_tool_call (default: all the agent's own tools). A research
+                # member names its check tool, so a turn that only browsed is sent back to check its lines.
+                **({"required_tools": [str(tool) for tool in meta["required_tools"]]}
+                   if isinstance(meta.get("required_tools"), list) and meta["required_tools"] else {}),
                 **({"required_commands": commands} if commands else {}),
                 **({"pinned_tools": [str(tool) for tool in pinned]} if isinstance(pinned, list) and pinned else {}),
             },
@@ -3134,7 +3149,7 @@ class SubAgentRunner:
             model = profile.model or "qwen2.5-coder:14b"
             # The tools this agent lists itself: only calls to these satisfy require_tool_call. Asking a
             # micro agent to check a draft is not doing the work, so it does not count.
-            listed_tools = set(profile.tools) - NOT_EVIDENCE_TOOLS
+            listed_tools = set(profile.extras.get("required_tools") or profile.tools) - NOT_EVIDENCE_TOOLS
 
             def new_agent() -> Agent:
                 agent_instance = Agent(model=model, tools=[], profile=profile)
@@ -3901,7 +3916,9 @@ class _LeadState:
         return [task for task in self.tasks if task["status"] != "running"]
 
     def last_success(self) -> dict[str, Any] | None:
-        return next((task for task in reversed(self.tasks) if task["status"] == "done"), None)
+        # "incomplete": a Manager task whose squad stopped at its run limit; its deliverable is kept and handed on
+        # (SquadStoppedAtLimit). Squad members' tasks are never "incomplete".
+        return next((task for task in reversed(self.tasks) if task["status"] in ("done", "incomplete")), None)
 
     def elapsed(self) -> float:
         return time.monotonic() - self.started
@@ -4174,6 +4191,13 @@ class LeadPattern(BasePattern):
             if decision["note"]:
                 state.notes.append(f"C{state.cycle}: {decision['note']}")
             return decision
+        fallback = self.research_fallback(state, problem)
+        if fallback is not None:
+            state.run.add_step("orchestrator", "LEAD_DECISION", "SUCCESS", "Novous chose the next research step",
+                               error_reason=problem)
+            squad_scratchpad.post(state.run.trace_id, "orchestrator", "note", f"C{state.cycle} Novous chose the step",
+                                  fallback["note"])
+            return fallback
         raise LeadDecisionsExhausted(
             f"The Lead did not return a valid decision in {attempts} attempt(s). Last problem: {problem}"
         )
@@ -4225,16 +4249,29 @@ class LeadPattern(BasePattern):
                 raise LeadDecisionRejected(f'"{agent}" is not an allowed next step after "{state.position}".')
             if not task:
                 raise LeadDecisionRejected('"task" is empty; say what the agent should do.')
+            stopped = next((done for done in state.tasks if done["agent"] == agent and done["status"] == "incomplete"),
+                           None)
+            if stopped:
+                # SquadStoppedAtLimit: a rerun would hit the same limit (the user's rule, 2026-12-13).
+                raise LeadDecisionRejected(f'{stopped["id"]}: "{agent}" stopped at its run limit and its deliverable is '
+                                           "kept; it is not sent again. Finish, or send another squad.")
             if len(task) > LEAD_CAPS["task"]:
                 raise LeadDecisionRejected(f'"task" is longer than {LEAD_CAPS["task"]} characters.')
-            normalized = " ".join(task.lower().split())
-            repeat = next((done for done in reversed(state.tasks) if done["agent"] == agent and done["status"] == "done"
-                           and " ".join(done["task"].lower().split()) == normalized), None)
-            if repeat and not LeadPattern.repeat_is_new_job(state, agent, repeat):
-                raise LeadDecisionRejected(
-                    f"{repeat['id']} already gave {agent} this exact task and it succeeded; give a different task or move on."
-                )
+            if LeadPattern.research_on(state) and agent in state.research_roles.values():
+                # The progress rows decide a research member's tasks, a second PDF task included.
+                task = LeadPattern.research_task_or_reject(state, agent, task)
+            else:
+                normalized = " ".join(task.lower().split())
+                repeat = next((done for done in reversed(state.tasks) if done["agent"] == agent
+                               and done["status"] == "done" and " ".join(done["task"].lower().split()) == normalized),
+                              None)
+                if repeat and not LeadPattern.repeat_is_new_job(state, agent, repeat):
+                    raise LeadDecisionRejected(
+                        f"{repeat['id']} already gave {agent} this exact task and it succeeded; give a different task "
+                        "or move on."
+                    )
         else:
+            LeadPattern.research_finish_or_reject(state)
             if agent != "none":
                 raise LeadDecisionRejected('a finish must set "agent" to "none".')
             if outcome == "none":
@@ -4251,6 +4288,49 @@ class LeadPattern(BasePattern):
             "outcome": outcome,
             "note": _lead_cap(data["note"].strip(), LEAD_CAPS["note"]),
         }
+
+    @staticmethod
+    def research_task_or_reject(state: _LeadState, agent: str, task: str) -> str:
+        """A delegation to a research member must be the next task of the subtopic it names; it is sent in the
+        progress row's own words. Otherwise the decision is rejected with the task to send (the user's rule)."""
+        problem, wording = topic_plans.check_task(state.topic_plan, state.research_progress,
+                                                  list(tool_results(state.run.trace_id)), state.pdf_cap,
+                                                  state.research_roles, agent, task, state.allowed_next())
+        if problem:
+            raise LeadDecisionRejected(problem)
+        return wording
+
+    @staticmethod
+    def research_finish_or_reject(state: _LeadState) -> None:
+        """The Lead may not finish while a row has a next task that a member can still take."""
+        if not LeadPattern.research_on(state):
+            return
+        waiting = [item for item in topic_plans.open_tasks(state.topic_plan, state.research_progress,
+                                                           list(tool_results(state.run.trace_id)), state.pdf_cap,
+                                                           state.research_roles)
+                   if item[1] in state.allowed_next()]
+        if waiting:
+            raise LeadDecisionRejected(f'{len(waiting)} subtopic(s) still have a next task. Send the first: '
+                                       f'{waiting[0][1]}: "{waiting[0][2]}".')
+
+    @staticmethod
+    def research_fallback(state: _LeadState, problem: str) -> dict[str, str] | None:
+        """After the Lead's decisions were all rejected in a research run, Novous sends the first row's next task
+        itself (or finishes when none is left), so the run goes on instead of stopping without a report."""
+        if not LeadPattern.research_on(state):
+            return None
+        waiting = [item for item in topic_plans.open_tasks(state.topic_plan, state.research_progress,
+                                                           list(tool_results(state.run.trace_id)), state.pdf_cap,
+                                                           state.research_roles)
+                   if item[1] in state.allowed_next()]
+        note = f"Novous chose this step after the Lead's decisions were rejected ({_one_line(problem, 200)})."
+        if waiting:
+            sid, agent, task = waiting[0]
+            return {"assessment": note, "action": "delegate", "agent": agent, "task": task,
+                    "expected_output": f"Accepted lines for {sid}.", "outcome": "none", "note": note}
+        outcome = "complete" if state.finish_allowed() else "blocked"
+        return {"assessment": note, "action": "finish", "agent": "none", "task": "", "expected_output": "",
+                "outcome": outcome, "note": note}
 
     @staticmethod
     def rejection_message(state: _LeadState, problem: str) -> str:
@@ -4508,6 +4588,11 @@ class LeadPattern(BasePattern):
             text = f"{'Timed out' if error.reason == 'timed_out' else 'Cancelled'}: {error}"
             if error.partial:
                 squad_scratchpad.post(run.trace_id, agent, "note", f"{task['id']} partial output", error.partial)
+        elif isinstance(error, SquadStoppedAtLimit):
+            # A squad that stopped at its run limit with its deliverable built: kept, reached, never sent again.
+            task["status"], task["error"] = "incomplete", str(error)
+            text = f"Incomplete: {error}"
+            state.position = agent
         else:
             task["status"], task["error"] = "failed", str(error)
             text = f"Failed: {error}"
@@ -5055,8 +5140,11 @@ class LeadPattern(BasePattern):
         knowledge = LeadPattern.knowledge_section(state, task)
         if knowledge:
             sections.append(("Knowledge you can search:", knowledge))
-        sections.append(("Instructions:", "Work only on this task. Reply with your result itself, the full content, "
-                                          "not a function call; Novous saves it for the Lead."))
+        if task.get("research_role") and LeadPattern.research_on(state):
+            sections.append(("Instructions:", topic_plans.member_instruction(task["research_role"])))
+        else:
+            sections.append(("Instructions:", "Work only on this task. Reply with your result itself, the full "
+                                              "content, not a function call; Novous saves it for the Lead."))
         return sections
 
     # --- Topic plan (logic_topic_plan): Topic Explorer's plan for the member that searches ---------
@@ -5169,16 +5257,20 @@ class LeadPattern(BasePattern):
         sid, note = topic_plans.task_subtopic(state.topic_plan, task["task"], role, state.research_progress,
                                                 results, state.pdf_cap, state.research_roles)
         task["research_subtopic"], task["research_role"] = sid, role
-        brief = topic_plans.brief(state.topic_plan, sid, role, state.research_progress, results, state.pdf_cap)
-        record_live_tool_result(run.trace_id, agent, topic_plans.BRIEF_TOOL, {"task_id": task["id"], "subtopic": sid},
-                                json.dumps(brief, ensure_ascii=False))
         outcomes = None
         if role == topic_plans.WEB and not (state.research_progress.get(sid) or topic_plans.Subtopic()).searched:
-            outcomes = topic_plans.run_calls(state.topic_plan, sid, self.research_call(state, agent, task["id"]),
-                                               state.research_progress)
+            call_tool = self.research_call(state, agent, task["id"])
+            outcomes = topic_plans.run_calls(state.topic_plan, sid, call_tool, state.research_progress)
+            topic_plans.open_pages(state.topic_plan, sid, call_tool, state.research_progress)
             text = topic_plans.calls_summary(sid, outcomes, state.research_progress[sid])
             squad_scratchpad.post(run.trace_id, "orchestrator", "note", f"{task['id']} plan calls for {sid}", text)
             run.add_step("orchestrator", "PLAN_CALLS", "SUCCESS", f"{task['id']}: {text.splitlines()[0]}")
+        # The brief is recorded after Novous opens the pages, so its candidates (the opened pages) are the
+        # evidence check_web_results reads for the member's PICK/SKIP choices. It is still the member's latest
+        # brief, so task_results treats everything the member does from here on as this task's own work.
+        brief = topic_plans.brief(state.topic_plan, sid, role, state.research_progress, results, state.pdf_cap)
+        record_live_tool_result(run.trace_id, agent, topic_plans.BRIEF_TOOL, {"task_id": task["id"], "subtopic": sid},
+                                json.dumps(brief, ensure_ascii=False))
         state.research_tasks[task["id"]] = {"brief": brief, "outcomes": outcomes, "note": note}
 
     @staticmethod
@@ -5209,8 +5301,41 @@ class LeadPattern(BasePattern):
             error = RuntimeError(topic_plans.not_accepted(evidence, role, sid, task["agent"]))
         elif accepted and isinstance(error, (MemberBlocked, MemberOutOfRounds)):
             error = None  # its lines were accepted: that is the task's result, whatever the reply said after
-        topic_plans.task_done(state.research_progress, sid, role, error is not None, str(error or ""))
+        topic_plans.task_done(state.research_progress, sid, role, error is not None, str(error or ""),
+                              LeadPattern.research_skip_reason(state, task, error, evidence))
+        if error is not None:
+            # The user's rule: a member that failed STOP_AFTER_FAILURES tasks in a row gets no more tasks this run.
+            earlier = [done for done in state.tasks if done is not task and done["agent"] == task["agent"]
+                       and done.get("research_subtopic")]
+            streak = [task["id"]]
+            for done in reversed(earlier):
+                if done["status"] == "done":
+                    break
+                streak.insert(0, done["id"])
+            if len(streak) >= topic_plans.STOP_AFTER_FAILURES:
+                reason = (f"stopped after {len(streak)} failed tasks in a row ({', '.join(streak)}); Novous sent it "
+                          "no more tasks in this run")
+                topic_plans.stop_member(state.topic_plan, state.research_progress, role, reason)
+                squad_scratchpad.post(state.run.trace_id, "orchestrator", "note", f"{task['agent']} stopped",
+                                      f"{task['agent']} {reason}.")
         return error
+
+    @staticmethod
+    def research_skip_reason(state: _LeadState, task: dict[str, Any], error: Exception | None, evidence: tuple) -> str:
+        """Why a research member is skipped for a subtopic, for the report, in one line: the task, what stopped it,
+        and why its lines never counted (it never called its check tool, or the check's last problem)."""
+        if error is None:
+            return ""
+        role, sid = task["research_role"], task["research_subtopic"]
+        summary = topic_plans.check_summary(evidence, role)
+        if isinstance(error, AgentTurnStopped):
+            limit = state.nodes.get(task["agent"], {}).get("timeout_s")
+            stopped = (f"timed out after {limit} s" if error.reason == "timed_out" and limit
+                       else "timed out" if error.reason == "timed_out" else "was cancelled")
+            return f"{task['id']} {stopped}; {summary}."
+        if str(error) == topic_plans.not_accepted(evidence, role, sid, task["agent"]):
+            return f"{task['id']} failed: {summary}."
+        return f"{task['id']} failed: {_one_line(error, 200)}"
 
     def _research_finish(self, state: _LeadState) -> str:
         """The Research Squad's finish: the Lead writes only the ABSTRACT of the failures and problems, the Report
@@ -5238,8 +5363,11 @@ class LeadPattern(BasePattern):
             abstract = f"(The Lead did not write the abstract within {timeout:.0f} s; COVERAGE below shows what was done.)"
             run.add_step(state.lead, "CONSOLIDATION", "TIMED_OUT", "Abstract timed out", error_reason=str(exc))
         written, problems = self._report_sections(state, results)
+        stopped = {"limit_reached": "the run's time or cycle limit was reached", "blocked": "the run finished as blocked",
+                   }.get(state.outcome, "")
         report = topic_plans.report(state.topic_plan, state.topic_plan_source, state.research_progress, results,
-                                      state.pdf_cap, state.research_roles, abstract or "(none)", written, problems)
+                                    state.pdf_cap, state.research_roles, abstract or "(none)", written, problems,
+                                    stopped)
         state.research_report = report
         stored = store_artifact(report, run_id=run.trace_id, kind="report", title="Research report",
                                 agent=state.report_micro or state.lead, task_id="")

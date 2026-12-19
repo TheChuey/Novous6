@@ -29,6 +29,8 @@ from squads.interface_squads import skills_router as squad_skills_router
 from code_sandbox.interface_code_sandbox import router as code_sandbox_router
 from skill_verifier.interface_skill_verifier import router as skill_verifier_router
 from tools.interface_tools import router as tools_router
+from agent_diagnostics.interface_agent_diagnostics import router as agent_diagnostics_router
+from project_launcher.interface_project_launcher import router as project_launcher_router
 # The Orchestration Engine's capabilities (artifacts, telemetry, ...) through its root interface.
 from orchestration_engine import interface as orchestration_engine
 
@@ -69,6 +71,7 @@ def migrate_sandbox_environment():
 
 # Mount Component Backend Routers
 app.include_router(tools_router)
+app.include_router(agent_diagnostics_router)
 app.include_router(core_router)
 app.include_router(editor_router)
 app.include_router(squad_folders_router)
@@ -85,6 +88,7 @@ app.include_router(squads_router)
 app.include_router(prompt_starter_router)
 app.include_router(library_router)
 app.include_router(subagent_library_router)
+app.include_router(project_launcher_router)
 for engine_router in orchestration_engine.routers:
     app.include_router(engine_router)
 
@@ -129,6 +133,10 @@ def orchestrator_manager_page():
 @app.get("/squad-developer")
 def squad_developer_page():
     return FileResponse("frontend/pages/squad_developer.html")
+
+@app.get("/agent-diagnostics")
+def agent_diagnostics_page():
+    return FileResponse("frontend/pages/agent_diagnostics.html")
 
 @app.get("/")
 def index_page(request: Request):

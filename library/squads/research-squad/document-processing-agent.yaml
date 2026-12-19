@@ -1,14 +1,20 @@
 id: document-processing-agent
 name: PDF Reader
-description: "Reads the PDFs waiting for one subtopic per task: opens each one, searches inside it and reads the matching pages, and reports them as checked PDF RESULTS lines."
+description: 'Reads the PDFs waiting for one subtopic per task: opens each one, searches
+  inside it and reads the matching pages, and reports them as checked PDF RESULTS
+  lines.'
 type: subagent
 mode: agent
 model: qwen2.5-coder:14b
 environment: workspace
 version: 2
 require_tool_call: true
+required_tools:
+- check_pdf_results
 max_tool_rounds: 18
-tool_reminder: "Open each waiting PDF with open_pdf and search it with find_in_pdf, call check_pdf_results with your PDF RESULTS lines until it returns ok true, then reply with those lines."
+tool_reminder: Open each waiting PDF with open_pdf and search it with find_in_pdf,
+  call check_pdf_results with your PDF RESULTS lines until it returns ok true, then
+  reply with those lines.
 remind_every_turn: true
 tools:
   - open_pdf

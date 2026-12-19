@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Manager",
+  "name": "Research Team",
   "description": "",
   "objective": "",
   "manager": "orchestrator-manager",
@@ -35,6 +35,10 @@
       [
         "research-squad",
         "FINISH"
+      ],
+      [
+        "topic-explorer",
+        "topic-explorer"
       ]
     ],
     "limits": {},

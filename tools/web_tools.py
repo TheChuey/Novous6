@@ -970,24 +970,28 @@ def page_links(url: str, contains: str = "") -> str:
 
 
 @tool
-def find_in_page(url: str, terms: str) -> str:
+def find_in_page(url: str, terms: str = "") -> str:
     """Search inside one web page or PDF for words, through its whole text (scrape_urls shows only the
     start of a page), and get the exact passages that contain them.
 
     terms: the words or phrases to look for, separated by commas, for example "business plan, funding".
     A phrase found nowhere is looked for word by word. Passages come best first (most terms matched);
-    at is the passage's position in the text, and page its page when the link is a PDF.
+    at is the passage's position in the text, and page its page when the link is a PDF. Left empty,
+    the one passage is the start of the text (live run 4: a small model called it with the url alone).
     During a squad run a PDF is saved in the file manager's folder: saved_to is its path there.
     Returns JSON: {url, requested_url?, title, chars, terms: [str], passages: [{at, text, matched: [str]}],
     note?, saved_to?, save_error?, error?}.
     """
     wanted = _find_terms(terms)
-    if not wanted:
-        return _dump({"url": str(url or ""), "title": "", "chars": 0, "terms": [], "passages": [],
-                      "error": "Give the words to look for in terms, for example \"business plan, funding\"."})
     doc, failed = _looked_up(url, None, "")
     if doc is None:
         return _dump({"title": "", "chars": 0, "terms": wanted, "passages": [], **failed})
+    if not wanted:
+        start = _cap(doc["text"], FIND_PASSAGE_CHARS)[0]
+        return _dump({**_where(doc), "chars": len(doc["text"]), "terms": [],
+                      "passages": [{"at": 0, "text": start, "matched": []}] if start.strip() else [],
+                      "note": "No terms were given, so this is the start of the text: give terms to search all of it.",
+                      **_saved(doc)})
     passages = _doc_passages(doc, wanted)
     out = {**_where(doc), "chars": len(doc["text"]), "terms": wanted, "passages": passages, **_saved(doc)}
     if not passages:
@@ -1069,7 +1073,10 @@ page_links.parameter_descriptions = {
     "url": _ONE_LINK,
     "contains": "Optional words, separated by commas: only links whose text or URL has one of them are listed. Empty lists every link.",
 }
-find_in_page.parameter_descriptions = {"url": _ONE_LINK, "terms": _TERMS}
+find_in_page.parameter_descriptions = {
+    "url": _ONE_LINK,
+    "terms": f"{_TERMS} Empty gives the start of the text.",
+}
 open_pdf.parameter_descriptions = {"url": _PDF_LINK}
 find_in_pdf.parameter_descriptions = {"url": _PDF_LINK, "terms": _TERMS}
 read_pdf_pages.parameter_descriptions = {

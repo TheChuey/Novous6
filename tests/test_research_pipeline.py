@@ -231,6 +231,41 @@ def test_check_web_lines_counts_only_this_tasks_tool_results():
     assert not checks.check_web_lines(GOOD_WEB, other_agent, AGENT)["ok"]
 
 
+CANDS = [{"url": ARTICLE, "title": "Write your business plan",
+          "passages": ["AI agent consultants help owners write the technology section", "funding comes next"]},
+         {"url": START, "title": "Business guide", "passages": ["an overview of starting a small business"]},
+         {"url": "https://www.example.gov/broken", "title": "", "passages": [], "error": "404 not found"}]
+
+
+def _choice_task(candidates=CANDS, subtopic="S1.1"):
+    return [_result(checks.BRIEF_TOOL, {"subtopic": subtopic, "phrase": "AI agent consultation business model",
+                                        "reading": "R1", "urls": [], "candidates": candidates})]
+
+
+def test_check_web_lines_accepts_choices_from_the_opened_pages():
+    lines = "CHOICES S1.1\nPICK 1 a\nSKIP 2 start page: links only\nSKIP 3 could not be read"
+    verdict = checks.check_web_lines(lines, _choice_task(), AGENT)
+    assert verdict["ok"], verdict["problems"]
+    assert verdict["accepted"]["pages"] == [{"url": ARTICLE, "title": "Write your business plan",
+                                             "quote": "AI agent consultants help owners write the technology section",
+                                             "id": "W1"}]
+    assert [item["url"] for item in verdict["accepted"]["nothing"]] == [START, "https://www.example.gov/broken"]
+
+
+def test_check_web_lines_names_each_choice_problem():
+    lines = "CHOICES S1.1\nPICK 9 a\nPICK 1 z\nPICK 3 a\nSKIP 2"
+    problems = " ".join(checks.check_web_lines(lines, _choice_task(), AGENT)["problems"])
+    assert "There is no page 9" in problems
+    assert "page 1 has no passage z" in problems and "its passages are a, b" in problems
+    assert "PICK 3: Novous could not read that page" in problems
+    assert "SKIP 2: give a short reason" in problems
+
+
+def test_choices_must_cover_every_opened_page():
+    problems = " ".join(checks.check_web_lines("PICK 1 a", _choice_task(), AGENT)["problems"])
+    assert "Choose every page Novous opened: PICK or SKIP page 2, 3" in problems
+
+
 def _pdf_task(agent="document-processing-agent"):
     return [_brief(urls=(), pdfs=(GUIDE_PDF, SCAN_PDF), agent=agent),
             _result("open_pdf", web_tools.open_pdf(GUIDE_PDF), agent),
@@ -259,6 +294,64 @@ DOC D2 {ARTICLE} | Write your business plan | p.1 "Your business plan is the fou
     assert "The quote for D1 p.3 is not in what the tools returned" in problems
     assert f"D2: you did not open {ARTICLE} as a PDF" in problems
     assert f"The PDF {SCAN_PDF} is waiting for this task but is not reported" in problems
+
+
+def test_the_checks_forgive_layout_a_small_model_gets_wrong(monkeypatch):
+    # Live run 4: mistral-nemo wrote the header over two lines and PAGE lines without an id, with a literal "\n"
+    # in a quote; qwen wrote "DOC <url> | ..." without D1. The evidence was right, so the lines are accepted.
+    split = QUOTE.replace(" small firms", "\\nsmall firms")
+    lines = f'WEB RESULTS\nS1.1\n- PAGE {ARTICLE} | Write your business plan | "{split}"\nNOTHING {START} | links only'
+    verdict = checks.check_web_lines(lines, _web_task(), AGENT)
+    assert verdict["ok"], verdict["problems"]
+    assert verdict["accepted"]["subtopic"] == "S1.1"
+    assert verdict["accepted"]["pages"] == [{"id": "W1", "url": ARTICLE, "title": "Write your business plan",
+                                             "quote": QUOTE}]
+    # No id on the header: the brief names the subtopic. A given id is kept, and a missing one takes the next free.
+    lines = (f'WEB RESULTS\nPAGE W1 {ARTICLE} | Write your business plan | "{QUOTE}"\n'
+             f'PAGE {ARTICLE} | Write your business plan | "{QUOTE}"\nNOTHING {START} | links only')
+    verdict = checks.check_web_lines(lines, _web_task(), AGENT)
+    assert verdict["ok"], verdict["problems"]
+    assert [page["id"] for page in verdict["accepted"]["pages"]] == ["W1", "W2"]
+    pdf = f'PDF RESULTS S1.1\nDOC {GUIDE_PDF} | {PAGES[0]} | p.3 "{PDF_QUOTE}"\nNOTHING {SCAN_PDF} | no text layer'
+    verdict = checks.check_pdf_lines(pdf, _pdf_task(), "document-processing-agent")
+    assert verdict["ok"], verdict["problems"]
+    assert verdict["accepted"]["docs"][0]["id"] == "D1"
+    # Without a brief, the header still needs its id.
+    problems = checks.check_web_lines(f"WEB RESULTS\nNOTHING {START} | links only", _web_task()[1:], AGENT)["problems"]
+    assert "Write the subtopic id on the first line, for example WEB RESULTS S1.1." in problems
+
+
+def test_find_in_page_without_terms_gives_the_start_of_the_text():
+    # Live run 4: mistral-nemo called find_in_page with the url alone, 16 times in one round; each was an error.
+    data = json.loads(web_tools.find_in_page(ARTICLE))
+    assert data["terms"] == [] and len(data["passages"]) == 1 and data["passages"][0]["at"] == 0
+    assert "Your business plan is the foundation of your business." in data["passages"][0]["text"]
+    assert data["note"].startswith("No terms were given")
+    # What it returned counts as read, so a PAGE line may quote it.
+    task = [_brief(urls=()), _result("find_in_page", json.dumps(data))]
+    lines = f'WEB RESULTS S1.1\nPAGE W1 {ARTICLE} | Write your business plan | "Your business plan is the foundation"'
+    assert checks.check_web_lines(lines, task, AGENT)["ok"]
+
+
+def test_the_web_check_wants_a_link_the_searches_found():
+    # Live run 4: three NOTHING lines for the suggested start pages were accepted, though the planned searches had
+    # found 10 links and none was opened. With no PAGE line, one of the links found must be reported.
+    found = "https://www.example.gov/guide/write-your-business-plan"
+    search = _result(checks.SEARCH_TOOL, {"results": [{"url": found, "title": "Write your business plan"},
+                                                      {"url": GUIDE_PDF, "title": "a PDF is not a page"},
+                                                      {"url": "https://www.reuters.com/x", "title": "Never use"}]})
+    task = [_brief(), search, _result("page_links", web_tools.page_links(START, "business plan"))]
+    assert checks.search_links(task[1:], ["reuters.com"]) == {checks.plain_url(found)}
+    verdict = checks.check_web_lines(f"WEB RESULTS S1.1\nNOTHING {START} | links only", task, AGENT)
+    assert verdict["problems"] == ["The searches found 1 links for this subtopic, but you reported none of them: "
+                                   "open the best ones with find_in_page and add a PAGE or NOTHING line for each."]
+    task.append(_result("find_in_page", web_tools.find_in_page(ARTICLE, "AI agents")))
+    lines = f'WEB RESULTS S1.1\nPAGE W1 {ARTICLE} | Write your business plan | "{QUOTE}"\nNOTHING {START} | links only'
+    assert checks.check_web_lines(lines, task, AGENT)["ok"]
+    # A later task for the subtopic runs no searches: the brief's found list counts instead.
+    later = [_result(checks.BRIEF_TOOL, {"subtopic": "S1.1", "urls": [], "found": [{"url": found, "title": "x"}]}),
+             _result("page_links", web_tools.page_links(START, "business plan"))]
+    assert not checks.check_web_lines(f"WEB RESULTS S1.1\nNOTHING {START} | links only", later, AGENT)["ok"]
 
 
 def _accepted_run():
@@ -393,3 +486,18 @@ def test_a_pdf_opened_outside_a_squad_run_is_not_saved(pdf_run):
     out = _out(web_tools.open_pdf(GUIDE_PDF))
     assert "saved_to" not in out and "save_error" not in out
     assert not (pdf_run.root / "research_pdfs").exists()
+
+
+def test_a_pdf_quote_matches_across_a_broken_line_and_an_unreadable_character():
+    # Live run 3: the FTC PDF's text has "AI- enabled" (a line break after the hyphen) and "Administration\ufffds";
+    # the PDF Reader quoted "AI-enabled" and was refused four times until its task timed out.
+    source = ("the FTC will develop and deploy additional AI- enabled systems with the General Services "
+              "Administration\ufffds AI Center of Excellence and new deploy- ment rules")
+    assert checks._quote_problem('"develop and deploy additional AI-enabled systems"', source, "D1 p.1") == ""
+    assert checks._quote_problem('"General Services Administration\'s AI Center of Excellence"', source, "D1 p.1") == ""
+    assert checks._quote_problem('"Center of Excellence and new deployment rules"', source, "D1 p.1") == ""
+    assert checks._quote_problem('"Center of Excellence and new deploy- ment rules"', source, "D1 p.1") == ""
+    # The same text as JSON with escaped characters, as a stored tool result may hold it.
+    assert checks._quote_problem('"Administration\'s AI Center of Excellence"', json.dumps(source), "D1 p.1") == ""
+    refused = checks._quote_problem('"the FTC will build its own AI models"', source, "D1 p.1")
+    assert refused.startswith("The quote for D1 p.1 is not in what the tools returned for that link")

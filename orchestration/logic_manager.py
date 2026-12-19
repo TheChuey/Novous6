@@ -30,6 +30,7 @@ from orchestration.logic_orchestration import (
     AgentTurnStopped,
     LeadDecisionsExhausted,
     LeadPattern,
+    SquadStoppedAtLimit,
     _LeadState,
     _lead_cap,
     _one_line,
@@ -485,6 +486,13 @@ class ManagerPattern(LeadPattern):
                 sections.append(("Topic plan", state.topic_plan_note))
         return sections
 
+    def _consolidate(self, state: _LeadState) -> str:
+        """A run in which a squad stopped at its run limit (SquadStoppedAtLimit) is incomplete, even when the Manager
+        finished with "complete": its final answer then says what is missing, and the run's status is incomplete."""
+        if state.outcome == "complete" and any(task["status"] == "incomplete" for task in state.tasks):
+            state.outcome = "incomplete"
+        return super()._consolidate(state)
+
     @staticmethod
     def _prepare_task(state: _LeadState, task: dict[str, Any]) -> None:
         # The squad run's trace id is known before it starts, so its task entry can link to it.
@@ -582,6 +590,19 @@ class ManagerPattern(LeadPattern):
                                                            f"{timeout:.0f} s (timeout_s).", answer)
             return None, AgentTurnStopped("cancelled", f"The {squad_id} squad's run was cancelled.", answer)
         if response.status == "incomplete":
+            payload = response.result_payload if isinstance(response.result_payload, dict) else {}
+            work = payload.get("last_work") if isinstance(payload.get("last_work"), dict) else {}
+            report = str(work.get("text") or "").strip() if work.get("task_id") == "report" else ""
+            if payload.get("outcome") == "limit_reached" and report:
+                # The Research Squad stopped at its run limit with its report built (blank slots for what it did not
+                # reach): the report is kept as the deliverable and the squad is not sent again (SquadStoppedAtLimit).
+                state.deliverables[task["id"]] = report
+                if payload.get("last_work_artifact_id"):
+                    state.deliverable_artifacts[task["id"]] = str(payload["last_work_artifact_id"])
+                return None, SquadStoppedAtLimit(
+                    f"The {squad_id} squad stopped at its run limit (time or cycles) before it finished. Its report is "
+                    "kept as the deliverable, and the squad is not sent again: a rerun would stop at the same limit. "
+                    f"Its answer:\n{_lead_cap(answer, LEAD_CAPS['latest'])}")
             return None, RuntimeError(f"The {squad_id} squad finished without completing its objective. Its answer:\n"
                                       f"{_lead_cap(answer, LEAD_CAPS['latest'])}")
         return None, RuntimeError(f"The {squad_id} squad's run ended with an error: {_lead_cap(answer, 1000)}")

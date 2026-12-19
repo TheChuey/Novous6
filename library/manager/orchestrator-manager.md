@@ -1,6 +1,6 @@
 ---
 id: orchestrator-manager
-name: "Manager"
+name: "Research Team"
 description: ""
 mode: agent
 model: "qwen2.5-coder:14b"

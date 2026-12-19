@@ -54,11 +54,17 @@ def _search(*links, source="web"):
             "result_source": source, "primary_search": {"status": "results" if links else "no_results"}}
 
 
+def _page(url, title, *passages):
+    return {"url": url, "title": title, "passages": [{"at": 0, "text": text} for text in passages]}
+
+
 def _fake_tools(responses):
     made = []
 
     def call(name, args):
         made.append((name, dict(args)))
+        if name == "find_in_page":
+            return json.dumps(responses.get(args.get("url"), {"url": args.get("url"), "title": "", "passages": []}))
         term = args.get("search_term") or args.get("query")
         where = args.get("search") or args.get("source")
         return json.dumps(responses.get((term, where), responses.get(term, _search())))
@@ -104,7 +110,8 @@ def test_novous_runs_every_planned_call_and_sorts_the_links():
         factual: _search((ARTICLE + "/", "Write your business plan"), ("https://spam.example/x", "Spam"),
                          (OTHER, "AI consulting"))})
     outcomes = flow.run_calls(plan, "S1.1", call, progress)
-    assert [args["search_term"] for _, args in made] == [site, pdfs, factual]  # every call, exactly as planned
+    # Every call, exactly as planned. They run 4 at a time, so the order they reach the tool varies.
+    assert sorted(args["search_term"] for _, args in made) == sorted([site, pdfs, factual])
     rec = progress["S1.1"]
     assert rec.searched and (rec.calls_planned, rec.calls_run, rec.calls_with_links) == (3, 3, 3)
     assert [link["url"] for link in rec.web_links] == [ARTICLE, START_PAGE, OTHER]
@@ -130,6 +137,24 @@ def test_a_general_search_is_added_only_when_every_call_is_empty():
     made, call = _fake_tools({})
     flow.run_calls(plan, "S1.2", call, progress)
     assert len(made) == 1 and progress["S1.2"].general_links is None
+
+
+def test_novous_opens_the_suggested_and_found_web_pages():
+    plan, progress = _plan(), {}
+    site = plan["subtopics"][0]["calls"][0]["args"]["search_term"]
+    _, call = _fake_tools({
+        site: _search((ARTICLE, "Write your business plan"), (FOUND_PDF, "AI guidance (PDF)")),
+        START_PAGE: _page(START_PAGE, "Business guide", "Starting a small business overview."),
+        ARTICLE: _page(ARTICLE, "Write your business plan", "Your business plan is the foundation of your business.")})
+    flow.run_calls(plan, "S1.1", call, progress)          # finds ARTICLE (web) and FOUND_PDF (pdf)
+    opened = flow.open_pages(plan, "S1.1", call, progress)
+    urls = [page["url"] for page in opened]
+    # The suggested start page and the found article are opened; the PDFs (suggested and found) are not.
+    assert urls == [START_PAGE, ARTICLE]
+    assert all(not flow._is_pdf(url) for url in urls)
+    start = next(page for page in opened if page["url"] == START_PAGE)
+    assert start["title"] == "Business guide" and start["passages"] == ["Starting a small business overview."]
+    assert progress["S1.1"].opened == opened
 
 
 def test_the_pdf_queue_fills_in_order_and_stops_at_the_cap():
@@ -172,6 +197,7 @@ def test_each_subtopic_goes_web_then_pdfs_then_notes_then_done():
     flow.task_done(progress, "S1.2", flow.WEB, failed=True, problem="check_web_results did not accept the lines")
     assert step("S1.2") == (flow.GAP, "")
     assert progress["S1.2"].problems == ["web task: check_web_results did not accept the lines"]
+    assert progress["S1.2"].skipped == {flow.WEB: "check_web_results did not accept the lines"}
 
 
 def test_a_task_covers_the_first_subtopic_it_names():
@@ -247,28 +273,40 @@ def _record(st, *results):
 
 def test_the_web_researchers_first_task_starts_with_the_plans_calls(state, monkeypatch):
     site = state.topic_plan["subtopics"][0]["calls"][0]["args"]["search_term"]
-    made, call = _fake_tools({site: _search((ARTICLE, "Write your business plan"), (FOUND_PDF, "AI guidance"))})
+    made, call = _fake_tools({
+        site: _search((ARTICLE, "Write your business plan"), (FOUND_PDF, "AI guidance")),
+        ARTICLE: _page(ARTICLE, "Write your business plan", "Your business plan is the foundation of your business."),
+        START_PAGE: _page(START_PAGE, "Business guide", "An overview of starting and running a small business.")})
     monkeypatch.setattr(orchestration.steps_host, "call_tool", call)
     assert state.research_roles == ROLES and state.pdf_cap == 3
     task = {"id": "T1", "agent": WEB, "task": "Research S1.1 on the web.", "expected_output": "", "status": "running"}
     LeadPattern()._research_start(state, task)
     results = orchestration.tool_results(state.run.trace_id)
-    assert results[0].tool == flow.BRIEF_TOOL and results[0].agent == WEB  # the brief first: "this task" starts there
-    brief = json.loads(results[0].content)
+    # The brief is recorded last, after Novous opened the pages, so its candidates carry them for check_web_results;
+    # it is still the member's latest brief, so "this task" starts there.
+    assert results[-1].tool == flow.BRIEF_TOOL and results[-1].agent == WEB
+    brief = json.loads(results[-1].content)
     assert brief["subtopic"] == "S1.1" and brief["topic"] == "AI agent consultation business"
     assert brief["urls"] == [{"url": START_PAGE, "label": "SBA start page"}]  # the suggested PDF waits for the PDF Reader
-    assert [(r.tool, r.agent) for r in results[1:]] == [(name, WEB) for name, _ in made] and len(made) == 3
+    # The 2 opened web pages are the brief's candidates, numbered as the member sees them (PICK/SKIP reads these).
+    assert [c["url"] for c in brief["candidates"]] == [START_PAGE, ARTICLE]
+    assert brief["candidates"][1]["passages"] == ["Your business plan is the foundation of your business."]
+    # 3 planned searches, then Novous opens the 2 web candidates (the suggested start page and the article it found).
+    assert sorted((r.tool, r.agent) for r in results[:-1]) == sorted((name, WEB) for name, _ in made) and len(made) == 5
     starts = [event for event in state.events if event[0] == "TOOL_CALL_START"]
     ends = [event for event in state.events if event[0] == "TOOL_CALL_END"]
-    assert len(starts) == len(ends) == 3 and all(event[1] == WEB and event[3]["status"] == "success" for event in ends)
+    assert len(starts) == len(ends) == 5 and all(event[1] == WEB and event[3]["status"] == "success" for event in ends)
     name, section = LeadPattern.research_member_section(state, task)
     assert name == "Your subtopic (S1.1) and what Novous found for it:"
-    assert "Searches Novous ran for you just now" in section and f"- {ARTICLE} | Write your business plan" in section
-    assert f"- {START_PAGE} (SBA start page)" in section and "PDF links found (1)" in section
+    assert "Searches Novous ran for you just now" in section and "Pages Novous opened and read for you" in section
+    assert f"[2] {ARTICLE} | Write your business plan" in section  # the found article, numbered for PICK/SKIP
+    assert '(a) "Your business plan is the foundation of your business."' in section
+    assert f"[1] {START_PAGE} | Business guide" in section and "PDF links found (1)" in section
+    assert "write a line PICK" in section and "call check_web_results" in section
     # The next task on S1.1 does not run the calls again; it gets a new brief.
     again = {**task, "id": "T2"}
     LeadPattern()._research_start(state, again)
-    assert len(made) == 3 and orchestration.tool_results(state.run.trace_id)[-1].tool == flow.BRIEF_TOOL
+    assert len(made) == 5 and orchestration.tool_results(state.run.trace_id)[-1].tool == flow.BRIEF_TOOL
     assert "already ran this subtopic's 3 planned searches" in LeadPattern.research_member_section(state, again)[1]
 
 
@@ -310,6 +348,9 @@ def test_research_members_get_their_section_not_the_previous_reply(state, monkey
     assert not any(name.startswith("Input from the previous step") for name in sections)
     text = sections["Your subtopic (S1.1) and what Novous found for it:"]
     assert f"W1 {ARTICLE} | Write your business plan" in text and PAGE_W1["quote"] in text
+    # Its closing instruction names its check tool (the general "not a function call" made the model write twice).
+    assert sections["Instructions:"] == flow.member_instruction(flow.NOTES)
+    assert "Call check_evidence_notes with your lines until it returns ok: true" in sections["Instructions:"]
 
 
 def test_a_squad_without_research_roles_keeps_the_old_flow(state):
@@ -427,6 +468,164 @@ def _pipeline(**changes):
     return normalize_pipeline(raw)
 
 
+# --- Failed members are skipped; the Lead sends the rows' tasks (Phase 5, the user's rules) ---------------
+
+def test_a_failed_member_is_skipped_and_the_subtopic_moves_on():
+    plan, progress, results = _plan(), {}, []
+
+    def step(sid="S1.1", prog=progress, res=results):
+        return flow.next_step(plan, sid, prog, res, 4, ROLES)
+
+    # The web task timed out: it is not tried again, and the PDF waiting for S1.1 is read instead.
+    flow.task_done(progress, "S1.1", flow.WEB, failed=True, problem="timed out", reason="T1 timed out after 900 s.")
+    assert step() == (flow.PDF, "Read the PDFs for S1.1.")
+    # The PDF task failed too: nothing was accepted, so S1.1 is a gap; no member was tried twice.
+    flow.task_done(progress, "S1.1", flow.PDF, failed=True, problem="check_pdf_results did not accept the lines")
+    assert step() == (flow.GAP, "")
+    assert progress["S1.1"].skipped == {flow.WEB: "T1 timed out after 900 s.",
+                                        flow.PDF: "check_pdf_results did not accept the lines"}
+    # A subtopic with no PDFs whose web task failed is a gap at once: no own-way retry after a failure.
+    flow.task_done(progress, "S1.2", flow.WEB, failed=True, problem="timed out")
+    assert step("S1.2") == (flow.GAP, "")
+    # A summary that fails is skipped too.
+    other, found = {}, [_web_ok(sid="S1.2", pages=[PAGE_W1])]
+    flow.task_done(other, "S1.2", flow.WEB, failed=False)
+    assert step("S1.2", other, found) == (flow.NOTES, "Summarize the evidence for S1.2.")
+    flow.task_done(other, "S1.2", flow.NOTES, failed=True, problem="timed out")
+    assert step("S1.2", other, found) == (flow.GAP, "")
+    # The progress rows say what was skipped, and why.
+    row = flow.row_text(flow.rows(plan, progress, results, 4, ROLES)[0])
+    assert "web: skipped (T1 timed out after 900 s.)" in row and "skipped (check_pdf_results did not accept" in row
+
+
+def test_a_member_that_fails_twice_in_a_row_gets_no_more_tasks(state):
+    # The user's rule after live run 4, where the squad kept sending a failing Web Researcher for 34 minutes.
+    def end(task_id, sid, agent=WEB, role=flow.WEB, error=None):
+        task = {"id": task_id, "agent": agent, "research_subtopic": sid, "research_role": role, "status": "running"}
+        state.tasks.append(task)
+        result = LeadPattern._research_end(state, task, error, ())
+        task["status"] = "failed" if result is not None else "done"
+        return result
+
+    end("T1", "S1.1")
+    end("T2", "S1.1", agent=PDFR, role=flow.PDF)  # another member's task does not break the streak
+    assert not any(rec.stopped for rec in state.research_progress.values())
+    end("T3", "S1.2")
+    reason = "stopped after 2 failed tasks in a row (T1, T3); Novous sent it no more tasks in this run"
+    assert [state.research_progress[sid].stopped for sid in ("S1.1", "S1.2")] == [{flow.WEB: reason}] * 2
+    args = (state.topic_plan, state.research_progress, [], state.pdf_cap, state.research_roles)
+    assert all(agent != WEB for _, agent, _ in flow.open_tasks(*args))
+
+
+def test_a_success_between_failures_keeps_the_member(state):
+    for task_id, failed in (("T1", True), ("T2", False), ("T3", True)):
+        task = {"id": task_id, "agent": WEB, "research_subtopic": "S1.1", "research_role": flow.WEB,
+                "status": "running"}
+        state.tasks.append(task)
+        LeadPattern._research_end(state, task, RuntimeError("x") if failed else None, (_web_ok(pages=[PAGE_W1]),)
+                                  if not failed else ())
+        task["status"] = "failed" if failed else "done"
+    assert not any(rec.stopped for rec in state.research_progress.values())
+
+
+def test_a_stopped_member_shows_as_skipped_where_it_never_ran():
+    plan, progress = _plan(), {}
+    flow.stop_member(plan, progress, flow.WEB, "stopped after 2 failed tasks in a row (T1, T3)")
+    assert flow.next_step(plan, "S1.2", progress, [], 4, ROLES) == (flow.GAP, "")
+    assert flow.member_slots(plan, "S1.2", progress, [], 4, ROLES)[0] == \
+        "[skipped] Web Researcher: stopped after 2 failed tasks in a row (T1, T3)"
+    assert "web: stopped (stopped after 2 failed tasks" in flow.row_text(flow.rows(plan, progress, [], 4, ROLES)[1])
+
+
+def test_the_report_shows_each_skipped_member_and_why():
+    plan, progress = _plan(), {}
+    flow.task_done(progress, "S1.1", flow.WEB, failed=True, problem="x",
+                   reason="T1 timed out after 900 s; the check's last problem: W1: you did not read it.")
+    text = flow.report(plan, "Topic Explorer run tr_x", progress, [], 4, ROLES, "Abstract.", {}, (),
+                       "the run's time or cycle limit was reached")
+    findings = text[text.index("FINDINGS"):text.index("SOURCES")]
+    s11, s12 = findings[findings.index("S1.1 "):findings.index("S1.2 ")], findings[findings.index("S1.2 "):]
+    assert "  [skipped] Web Researcher: T1 timed out after 900 s; the check's last problem: W1: you did not read it." in s11
+    assert ("  [not reached] PDF Reader: 1 PDFs waiting; the run ended first (the run's time or cycle limit was "
+            "reached).") in s11
+    assert "  [empty] Evidence Summarizer: nothing to summarize (no source was accepted)." in s11
+    assert "  [not reached] Web Researcher: the run ended first (the run's time or cycle limit was reached)." in s12
+    assert "web: skipped (T1 timed out after 900 s; the check" in text[text.index("COVERAGE"):]
+
+
+def _research_routes(state):
+    members = list(ROLES.values())
+    state.position = WEB
+    state.edges = [("START", WEB)] + [(a, b) for a in members for b in members] + [(a, "FINISH") for a in members]
+
+
+def _decision(agent, task, action="delegate", outcome="none"):
+    return json.dumps({"assessment": "", "action": action, "agent": agent, "task": task, "expected_output": "",
+                       "outcome": outcome, "note": ""})
+
+
+def test_the_lead_must_send_a_rows_next_task(state):
+    _research_routes(state)
+    flow.task_done(state.research_progress, "S1.1", flow.WEB, failed=True, problem="timed out",
+                   reason="T1 timed out after 900 s.")
+    # The live run's Lead sent the web retry from its prompt; the row said to read the PDFs. Refused, naming it.
+    with pytest.raises(orchestration.LeadDecisionRejected) as refused:
+        LeadPattern.validate_decision(state, _decision(
+            WEB, "Research S1.1 on the web; the planned searches found nothing usable, so search it your own way."))
+    assert 'its row\'s next task is document-processing-agent: "Read the PDFs for S1.1."' in str(refused.value)
+    with pytest.raises(orchestration.LeadDecisionRejected, match="names no subtopic"):
+        LeadPattern.validate_decision(state, _decision(PDFR, "Read the PDFs."))
+    # The row's task is accepted, and sent in the row's own words.
+    accepted = LeadPattern.validate_decision(state, _decision(PDFR, "Please read the PDFs for S1.1 now"))
+    assert accepted["task"] == "Read the PDFs for S1.1."
+    # A finish while rows still have tasks is refused.
+    with pytest.raises(orchestration.LeadDecisionRejected, match="still have a next task"):
+        LeadPattern.validate_decision(state, _decision("none", "", "finish", "complete"))
+
+
+def test_novous_sends_the_next_task_when_every_decision_was_refused(state):
+    _research_routes(state)
+    flow.task_done(state.research_progress, "S1.1", flow.WEB, failed=True, problem="timed out")
+    decision = LeadPattern.research_fallback(state, "PDF Reader has no task waiting")
+    assert (decision["action"], decision["agent"], decision["task"]) == ("delegate", PDFR, "Read the PDFs for S1.1.")
+    assert decision["note"].startswith("Novous chose this step after the Lead's decisions were rejected")
+    # With every row done or a gap, Novous finishes.
+    for sid in ("S1.1", "S1.2"):
+        for role in (flow.WEB, flow.PDF):
+            flow.task_done(state.research_progress, sid, role, failed=True, problem="timed out")
+    assert LeadPattern.research_fallback(state, "x")["action"] == "finish"
+    state.research_roles = {}
+    assert LeadPattern.research_fallback(state, "x") is None  # other squads still stop on refused decisions
+
+
+def test_a_skipped_members_reason_names_the_task_and_the_last_check_problem(state):
+    state.nodes[WEB]["timeout_s"] = 900
+    task = {"id": "T1", "agent": WEB, "research_subtopic": "S1.1", "research_role": flow.WEB}
+    refused = ToolResult("check_web_results", json.dumps({"ok": False, "problems": ["The quote for W1 is not in the page."]}))
+    error = orchestration.AgentTurnStopped("timed_out", "The model did not answer within 229 s.")
+    assert LeadPattern._research_end(state, task, error, (refused,)) is error
+    assert state.research_progress["S1.1"].skipped[flow.WEB] == (
+        "T1 timed out after 900 s; check_web_results never accepted its lines (last problem: The quote for W1 is not "
+        "in the page).")
+    # A turn that ended without its lines accepted says so in one line: no check at all, or the check's last problem.
+    task = {"id": "T2", "agent": WEB, "research_subtopic": "S1.2", "research_role": flow.WEB}
+    LeadPattern._research_end(state, task, None, ())
+    assert state.research_progress["S1.2"].skipped[flow.WEB] == "T2 failed: it never called check_web_results."
+    task = {"id": "T3", "agent": WEB, "research_subtopic": "S2.1", "research_role": flow.WEB}
+    LeadPattern._research_end(state, task, None, (refused,))
+    assert state.research_progress["S2.1"].skipped[flow.WEB] == (
+        "T3 failed: check_web_results never accepted its lines (last problem: The quote for W1 is not in the page).")
+
+
+def test_each_research_member_must_call_its_own_check_tool():
+    # Live run 2: mistral-nemo browsed once and replied without checking its lines. Only the member's check tool
+    # satisfies require_tool_call, so such a turn is sent back (once in the turn, then once in a fresh turn).
+    for agent, check in ((WEB, "check_web_results"), (PDFR, "check_pdf_results"), (NOTES, "check_evidence_notes")):
+        meta, body = orchestration.subagent_runner.load_agent(agent)
+        profile = orchestration.subagent_runner._build_profile(agent, meta, body)
+        assert profile.extras["require_tool_call"] and profile.extras["required_tools"] == [check]
+
+
 def test_the_research_settings_are_kept_and_checked():
     pipeline = _pipeline()
     nodes = {node["agent"]: node for node in pipeline["nodes"]}
@@ -475,10 +674,11 @@ def test_the_research_squad_runs_the_new_flow():
     ids = orchestration.micro_host.definitions("research-squad")
     assert validate_pipeline(pipeline, squad["lead"], squad["members"], ids, tuple(orchestration.LEAD_NOVOUS_STEPS)) == []
     nodes = {node["agent"]: node for node in pipeline["nodes"]}
-    assert flow.roles_of(nodes) == ROLES and flow.pdf_cap(nodes, ROLES) == 4
+    # 3 PDFs a subtopic since live run 4: about 3 calls a PDF, and 4 PDFs left too few of the PDF Reader's 18 rounds.
+    assert flow.roles_of(nodes) == ROLES and flow.pdf_cap(nodes, ROLES) == 3
     assert pipeline["report_micro"] == "research-report-writer" and ids["research-report-writer"].role == "editor"
     assert "micro" not in pipeline  # whether a member's lines were accepted is decided in code (_research_end)
-    assert pipeline["limits"] == {"max_cycles": 40, "run_timeout_s": 5400}
+    assert pipeline["limits"] == {"max_cycles": 40, "run_timeout_s": 2700}  # ends inside the Manager's 3600 s
 
 
 def test_each_member_checks_its_own_lines_and_has_no_blocked_ending():
@@ -489,8 +689,8 @@ def test_each_member_checks_its_own_lines_and_has_no_blocked_ending():
         assert check in data["tools"] and tools <= set(data["tools"]) and "ask_micro_agent" not in data["tools"]
         assert data["require_tool_call"] and check in data["tool_reminder"]
         prompt = data["prompt"]
-        assert f"Call {check} with your lines" in prompt and "Repeat until it returns ok: true." in prompt
-        assert "Reply with your lines exactly as you passed them" in prompt and "BLOCKED" not in prompt
+        assert f"call {check}" in prompt.lower() and "until it returns ok: true" in prompt
+        assert "nothing else" in prompt and "BLOCKED" not in prompt
         assert all(f"### {tool}" in prompt for tool in data["tools"])  # its rendered "## Available Tools" section
     lead = (SQUAD_DIR / "research-squad-lead.md").read_text(encoding="utf-8")
     for task in ("Research S1.1 on the web.", "Read the PDFs for S1.1.", "Summarize the evidence for S1.1.",
@@ -665,10 +865,12 @@ def test_a_whole_research_run_from_plan_to_report(monkeypatch, tmp_path):
         (WEB, "Research S1.2 on the web.", "done"),
         (WEB, "Research S1.2 on the web; the planned searches found nothing usable, so search it your own way.", "done")]
     assert lead_views[0].startswith("PLAN REVIEW (built in code from Topic Explorer run tr_x;")
-    # Novous ran S1.1's 3 planned calls and S1.2's 1, each shown as the Web Researcher's own call.
+    # Novous ran S1.1's 3 planned calls + opened its 2 web candidates, and S1.2's 1 call, each as the Researcher's call.
     ends = [event for event in events if event[1] == "TOOL_CALL_END"]
-    assert len(ends) == 4 and {event[2] for event in ends} == {WEB}
+    assert len(ends) == 6 and {event[2] for event in ends} == {WEB}
     web_prompt = prompts[0][1]
+    # The opened pages yielded no passages here (the stubbed search returns no page text), so the Researcher
+    # falls back to searching itself and writing WEB RESULTS; the suggested start page is still shown.
     assert "Searches Novous ran for you just now" in web_prompt and f"- {START_PAGE} (SBA start page)" in web_prompt
     notes_prompt = next(prompt for agent, prompt in prompts if agent == NOTES)
     assert "Input from the previous step" not in notes_prompt and f"W1 {ARTICLE} | Write your business plan" in notes_prompt
@@ -680,5 +882,113 @@ def test_a_whole_research_run_from_plan_to_report(monkeypatch, tmp_path):
     assert f"(Write your business plan, {ARTICLE})" in answer and f"(AI guidance for consultants, {FOUND_PDF}, p.2)" in answer
     assert f"[S1.1 W1] Write your business plan. {ARTICLE}" in answer
     assert f"[S1.1 D1] AI guidance for consultants. {FOUND_PDF} (saved: {saved[0]})" in answer
-    assert "S1.2 Ai Agent Consulting Pricing (\"AI agent consulting pricing\")\nGAP: not summarized (see COVERAGE)" in answer
+    assert ("S1.2 Ai Agent Consulting Pricing (\"AI agent consulting pricing\")\n"
+            "  [empty] Web Researcher: no page about the subtopic was found.\n"
+            "  [empty] Evidence Summarizer: nothing to summarize (no source was accepted).") in answer
     assert "PDFs: 2 read" not in answer and "1 not readable" in answer
+
+
+# --- Live run 3: the members' turns ------------------------------------------------------------
+
+def _scripted_agent(monkeypatch, replies, tools):
+    """A Web Researcher whose model replies are scripted (a dict is a call to a tool)."""
+    from core_engine import logic_core_engine
+    from core_engine.logic_core_engine import Agent
+    from core_engine.schemas_core_engine import AgentProfile
+    calls = []
+
+    def chat(**kwargs):
+        calls.append(kwargs)
+        reply = replies.pop(0)
+        return {"message": {"role": "assistant", "content": reply if isinstance(reply, str) else json.dumps(reply)},
+                "prompt_eval_count": 900, "eval_count": 40}
+    monkeypatch.setattr(logic_core_engine, "serialized_ollama_chat", chat)
+    profile = AgentProfile(id=WEB, name="Web Researcher", mode="agent", system_prompt="You research.",
+                           tools=[tool.__name__ for tool in tools],
+                           extras={"require_tool_call": True, "tool_reminder": "Check your lines."})
+    agent = Agent(model="any", tools=tools, profile=profile)
+    agent.required_tool_names = {"check_web_results"}
+    return agent, calls
+
+
+def test_a_reply_while_the_check_still_refuses_is_sent_back_with_its_problems(monkeypatch):
+    # Live run 3: the Web Researcher checked once, got four problems, opened one more page and replied without
+    # checking again, so nothing was accepted. A reply while the last check said ok: false is sent back, and the
+    # correction repeats the check's problems (live run 4: mistral-nemo lost sight of them after another call).
+    verdicts = [{"ok": False, "problems": ["W1: you did not read it."]}, {"ok": True, "problems": []}]
+
+    def check_web_results(lines: str) -> str:
+        """Check the lines."""
+        return json.dumps(verdicts.pop(0))
+    call = {"name": "check_web_results", "arguments": {"lines": "WEB RESULTS S1.1"}}
+    agent, calls = _scripted_agent(monkeypatch, [call, "My lines.", call, "WEB RESULTS S1.1"], [check_web_results])
+    assert agent.think("Research S1.1 on the web.") == "WEB RESULTS S1.1"
+    correction = [m["content"] for m in calls[2]["messages"] if m["role"] == "user"][-1]
+    assert correction.startswith("check_web_results has not accepted your lines yet: its last answer was ok: false.")
+    assert "Its problems:\n- W1: you did not read it." in correction
+    assert correction.endswith("[Reminder] Check your lines.")
+    assert agent.failures["check_not_accepted"] == 1 and not agent.missed_required_tool
+
+
+def test_replies_while_the_check_refuses_are_sent_back_up_to_the_limit(monkeypatch):
+    # Live run 4: one correction a turn was not enough; the turn ended after 6 of its 20 rounds. Up to
+    # MAX_CHECK_CORRECTIONS replies are sent back; the next one ends the turn (the research flow fails the task).
+    from core_engine.logic_core_engine import Agent
+
+    limit = Agent.MAX_CHECK_CORRECTIONS
+    verdicts = [{"ok": False, "problems": ["x"]} for _ in range(limit + 1)]
+
+    def check_web_results(lines: str) -> str:
+        """Check the lines."""
+        return json.dumps(verdicts.pop(0))
+    call = {"name": "check_web_results", "arguments": {"lines": "WEB RESULTS S1.1"}}
+    replies = [call, "Mine."] * limit + [call, "Still mine."]
+    agent, calls = _scripted_agent(monkeypatch, replies, [check_web_results])
+    agent.max_tool_rounds = 20
+    assert agent.think("Research S1.1 on the web.") == "Still mine."
+    assert agent.failures["check_not_accepted"] == limit and not agent.missed_required_tool
+
+
+def test_a_model_without_tool_support_calls_tools_in_text(monkeypatch):
+    # gemma3:12b (the user's choice for the Web Researcher after live run 4): Ollama refuses a request with tools,
+    # and its chat template drops "tool" messages. The request is sent again without tools, the model is told to
+    # write calls as JSON, and each result comes back as a user message.
+    from core_engine import logic_core_engine
+    from core_engine.logic_core_engine import Agent
+
+    monkeypatch.setattr(Agent, "_TEXT_TOOL_MODELS", set())
+
+    def check_web_results(lines: str) -> str:
+        """Check the lines."""
+        return json.dumps({"ok": True, "problems": []})
+    replies = [{"name": "check_web_results", "arguments": {"lines": "WEB RESULTS S1.1"}}, "WEB RESULTS S1.1"]
+    agent, _ = _scripted_agent(monkeypatch, list(replies), [check_web_results])
+    sent = []
+
+    def chat(**kwargs):
+        sent.append(kwargs)
+        if "tools" in kwargs:
+            raise RuntimeError("registry.ollama.ai/library/gemma3:12b does not support tools (status code: 400)")
+        reply = replies.pop(0)
+        return {"message": {"role": "assistant", "content": reply if isinstance(reply, str) else json.dumps(reply)},
+                "prompt_eval_count": 900, "eval_count": 40}
+    monkeypatch.setattr(logic_core_engine, "serialized_ollama_chat", chat)
+    assert agent.think("Research S1.1 on the web.") == "WEB RESULTS S1.1"
+    assert ["tools" in kwargs for kwargs in sent] == [True, False, False], "refused once, then no tools"
+    assert Agent.TEXT_TOOL_INSTRUCTION in agent.messages[0]["content"]
+    result = [m for m in agent.messages if m.get("name") == "check_web_results"][0]
+    assert result["role"] == "user" and result["content"].startswith("Result of check_web_results:\n")
+
+
+def test_a_wrong_argument_name_is_told_the_tools_real_arguments(monkeypatch):
+    # Live run 3: mistral-nemo called find_in_page with query instead of terms, twice.
+    def find_in_page(url: str, terms: str) -> str:
+        """Find words in a page."""
+        return "found"
+    call = {"name": "find_in_page", "arguments": {"query": "AI agents", "url": "https://example.org"}}
+    agent, calls = _scripted_agent(monkeypatch, [call, "done"], [find_in_page])
+    agent.require_tool_call = False
+    assert agent.think("Go.") == "done"
+    tool_reply = [m["content"] for m in calls[1]["messages"] if m["role"] == "tool"][-1]
+    assert tool_reply == ("Error executing tool 'find_in_page': missing a required argument: 'terms'. Its arguments "
+                          "are: url, terms; you sent: query, url.")
