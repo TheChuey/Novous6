@@ -712,3 +712,21 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       `open_pages` + CHOICES section; `tools/research_checks.py` normaliser + `check_web_choices`;
       `library/squads/research-squad/discovery-agent.yaml`), with tests (142 in the research + diagnostics suites)
       and a passing in-process live run.
+38. **Why a run passes: cheap first-turn retries plus a code assembly step (Topic Explorer tr_999).**
+    - **Seen in:** live run `tr_999bd1ef…` (2026-12-19), a Topic Explorer run — *"Create a TOPIC PLAN for 'how local
+      AI agents will help business be more productive'"*, anchor "local AI agents". Status **success** in ~9m44s,
+      `qwen2.5-coder:14b` for every member. The deliverable was a complete plan: 3 readings, 8 anchored subtopics,
+      terms, exclude, never-use and suggested URLs per subtopic.
+    - **What happened:** every member **failed its first attempt** with a first-turn `no_tool_call` (it replied
+      without calling its required tool) — topic-interpreter ×1, subtopic-planner ×2, source-planner ×1 — and each
+      **succeeded on the retry** the Lead re-sent. No member hit `rounds_exhausted`; there were no `unknown_tool`,
+      `bad_arguments` or `tool_error` failures. The code step `build-topic-plan` then assembled the plan
+      deterministically.
+    - **Why it passed (the lesson, as a contrast with the discovery-agent failures of lessons 33 & 37):** Topic
+      Explorer searches nothing and has **no per-line check loop**, so a first-turn slip costs **one cheap retry**,
+      not a round of a slow strict-check loop; and the deliverable is **assembled in code** (`build-topic-plan`), so
+      once each member's single judgment lands, success does not depend on the model formatting a long result. The
+      very same first-turn `no_tool_call` slip that is survivable here is the kind of thing that exhausted the
+      discovery agent's rounds — the fix there was to make the work equally cheap and code-assembled (lesson 37).
+    - **Status:** observation (2026-12-19); validates the require-tool-call retry (lesson 33's "more than one
+      correction") and the code-assembly pattern (lessons 27, 32, 37). No change needed.
