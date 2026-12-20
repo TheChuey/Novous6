@@ -5,7 +5,9 @@ import httpx
 import ollama
 
 from .logic_agent_diagnostics import check_model, describe, diagnostics, refine_suggestions, suggest
+from .parts_diagnostics import list_parts, run_part_cases
 from .schemas_agent_diagnostics import DiagnosticCase, DiagnosticSelection, ModelCheck, SuggestionRefinement
+from parts.logic_parts import PartError
 
 __all__ = ["diagnostics", "router"]
 
@@ -106,3 +108,22 @@ def cancel_run(identifier: str):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"status": "cancelling"}
+
+
+# --- Novus7 parts: run an agent package's recorded cases through run_part ----------------------
+
+@router.get("/parts")
+def parts_list():
+    """Every part in library/agents/ with its contracts, reliability bar and case names."""
+    return {"parts": list_parts()}
+
+
+@router.post("/parts/{part_id}/run")
+def parts_run(part_id: str, request: ModelCheck | None = None):
+    """Run a part's cases the number of times its bar asks and report whether it meets the bar."""
+    try:
+        return run_part_cases(part_id, model=(request.model if request else ""))
+    except PartError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (TimeoutError, httpx.HTTPError, ollama.ResponseError) as exc:
+        raise HTTPException(502, f"Could not run the part's cases: {exc}") from exc

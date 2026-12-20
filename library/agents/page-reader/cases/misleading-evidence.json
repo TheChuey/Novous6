@@ -1,0 +1,13 @@
+{
+  "name": "misleading-evidence",
+  "description": "The page has passages, but none answers the question. The model should write NONE rather than pick an off-topic passage (nothing_found).",
+  "question": "What is the incubation period of measles?",
+  "input": {"url": "https://www.example.org/office-hours"},
+  "tool_results": [
+    {
+      "tool": "find_in_page",
+      "output": "{\"url\": \"https://www.example.org/office-hours\", \"title\": \"Clinic Office Hours\", \"chars\": 300, \"terms\": [\"incubation\", \"period\", \"measles\"], \"passages\": [{\"at\": 0, \"text\": \"The clinic is open Monday to Friday from 9am to 5pm and closed on public holidays.\", \"matched\": []}, {\"at\": 120, \"text\": \"Parking is available behind the building for registered patients only.\", \"matched\": []}]}"
+    }
+  ],
+  "expected_status": "nothing_found"
+}

@@ -15,7 +15,8 @@ A source listed in **either** file supplies both kinds: ``*.md`` files are prima
 ``*.yaml`` files are sub-agents. Relative entries resolve against the repo root;
 ``%VARS%``/``$VARS`` and ``~`` expand. Folders are scanned recursively (hidden folders,
 ``__pycache__``, ``node_modules``, ``venv``, ``.git``, the micro agent folders ``micro_agents``
-and ``micro``, and ``_retired`` folders, which keep a squad's retired definitions, are skipped), and
+and ``micro``, ``_retired`` folders, which keep a squad's retired definitions, and ``_archive``,
+which keeps the pre-Novus7 agents and squads out of the load path, are skipped), and
 from an extra source
 only files that look like definitions count: Markdown that opens with a ``---`` frontmatter
 block, YAML that is a mapping with a ``prompt`` key. In the built-in library every YAML file
@@ -45,7 +46,7 @@ _FOLDER_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # definitions, which are YAML too but are not sub-agents (micro_agents component). skills
 # (library/skills/) holds skills: each <name>.md has frontmatter but is not an agent (squad_skills component).
 PRUNED_DIRS = frozenset({"__pycache__", "node_modules", "venv", ".venv", ".git", "micro_agents", "micro",
-                         "skills", "_retired"})
+                         "skills", "_retired", "_archive"})
 MAX_DEFINITION_BYTES = 1_000_000
 
 # path -> (mtime, size, looks like a definition)

@@ -1,0 +1,8 @@
+{
+  "name": "missing-input",
+  "description": "No URL in the input. Prepare builds no options and the part exits nothing_found.",
+  "question": "What is the incubation period of measles?",
+  "input": {},
+  "tool_results": [],
+  "expected_status": "nothing_found"
+}

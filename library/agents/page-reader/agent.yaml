@@ -1,0 +1,34 @@
+id: page-reader
+name: Page Reader
+description: Read one web page and return the passages that answer one question.
+version: 1
+kind: agent
+objective: |
+  You read one web page to find what it says about one question. Code has already fetched the page and
+  split it into a numbered group of lettered passages. Choose only the passages that answer the question.
+  If none of them do, say so with the NONE line.
+input_contract:
+  kind: url
+  description: One web page URL and one question.
+output_contract:
+  kind: passages
+  description: Exact passages from the page, each carried with its URL and title.
+options: the lettered passages under group 1 (the page)
+output_line: "PICK 1 <letter>   (one line per answering passage)   or   SKIP 1 <why>"
+exit: "NONE <why>   when no passage on the page answers the question"
+tools:
+  - find_in_page
+  - scrape_urls
+skills: []
+limits:
+  model: ""
+  max_tool_rounds: 4
+  retries: 1
+  timeout_s: 300
+reliability_bar:
+  repeats: 5
+  pass_rate: 1.0
+  require_expected_status: true
+prepare: prepare:prepare
+assemble: assemble:assemble
+check: check:check

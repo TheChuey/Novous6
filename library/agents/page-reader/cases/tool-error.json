@@ -1,0 +1,13 @@
+{
+  "name": "tool-error",
+  "description": "The page could not be fetched. find_in_page returns an error, so the part exits nothing_found.",
+  "question": "What is the incubation period of measles?",
+  "input": {"url": "https://broken.example/measles"},
+  "tool_results": [
+    {
+      "tool": "find_in_page",
+      "output": "{\"url\": \"https://broken.example/measles\", \"title\": \"\", \"chars\": 0, \"terms\": [\"incubation\", \"period\", \"measles\"], \"passages\": [], \"error\": \"The page could not be reached (connection failed).\"}"
+    }
+  ],
+  "expected_status": "nothing_found"
+}

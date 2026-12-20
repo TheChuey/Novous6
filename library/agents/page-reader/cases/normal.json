@@ -1,0 +1,13 @@
+{
+  "name": "normal",
+  "description": "A page with passages that answer the question. The model should PICK them (success).",
+  "question": "What is the incubation period of measles?",
+  "input": {"url": "https://www.who.int/measles"},
+  "tool_results": [
+    {
+      "tool": "find_in_page",
+      "output": "{\"url\": \"https://www.who.int/measles\", \"title\": \"Measles - WHO\", \"chars\": 1200, \"terms\": [\"incubation\", \"period\", \"measles\"], \"passages\": [{\"at\": 10, \"text\": \"The incubation period of measles is about 10 to 14 days from exposure to the onset of rash.\", \"matched\": [\"incubation\", \"period\", \"measles\"]}, {\"at\": 240, \"text\": \"Measles is one of the most contagious diseases and spreads through coughing and sneezing.\", \"matched\": [\"measles\"]}]}"
+    }
+  ],
+  "expected_status": "success"
+}
