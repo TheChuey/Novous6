@@ -48,6 +48,7 @@ from orchestration.logic_orchestration import (
 )
 from orchestration import logic_topic_plan as topic_plans
 from orchestration.schemas_orchestration import ManagerSave, OrchestrationRequest, OrchestrationResponse
+from parts import interface_parts as part_api
 
 MANAGER_ID = "orchestrator-manager"  # the Manager agent's id; also the label of its runs
 MANAGER_FOLDER = "manager"           # library/manager/
@@ -181,6 +182,8 @@ class ManagerDefinition:
                     lead_name = str(meta.get("name") or lead)
                 except (FileNotFoundError, OSError, ValueError):
                     pass
+            members = [str(member) for member in squad.get("subagents") or []]
+            in_kind, out_kind = ManagerDefinition.squad_contracts(members)
             found.append({
                 "id": squad["squad_id"],
                 "name": str(squad.get("name") or squad["squad_id"]),
@@ -188,13 +191,31 @@ class ManagerDefinition:
                 "objective": str(squad.get("objective") or ""),
                 "lead": lead,
                 "lead_name": lead_name,
-                "members": [str(member) for member in squad.get("subagents") or []],
+                "members": members,
                 "pattern": str(squad.get("default_pattern") or ""),
                 "health": str((squad.get("metrics") or {}).get("last_status") or ""),
                 "runnable": not problem,
                 "problem": problem,
+                # Novus7: the squad's input/output contract, from its first and last part members ("" when none).
+                "input_contract": in_kind,
+                "output_contract": out_kind,
             })
         return sorted(found, key=lambda squad: squad["name"].lower())
+
+    @staticmethod
+    def squad_contracts(members: list[str]) -> tuple[str, str]:
+        """A squad's input and output contract kinds, taken from its first and last part members
+        (empty strings when the squad has no part members)."""
+        in_kind = out_kind = ""
+        for member in members:
+            if part_api.is_part(member):
+                in_kind = part_api.read_definition(member).input_contract.kind
+                break
+        for member in reversed(members):
+            if part_api.is_part(member):
+                out_kind = part_api.read_definition(member).output_contract.kind
+                break
+        return in_kind, out_kind
 
     def describe(self) -> dict[str, Any]:
         """What the Orchestrator Manager page shows: the graph, the agent, every squad and what is wrong."""
@@ -251,6 +272,18 @@ class ManagerDefinition:
             for old, new in _PIPELINE_WORDS:
                 message = message.replace(old, new)
             errors.append(message)
+        # Novus7: a squad's output contract must satisfy the next squad's input contract on each edge. Only
+        # checked when both squads have part-derived contracts; squads without parts are not constrained.
+        for source, target in (tuple(edge) for edge in pipeline.get("edges") or [] if len(edge) == 2):
+            producer, consumer = squads.get(source), squads.get(target)
+            if not producer or not consumer:
+                continue
+            out_kind = str(producer.get("output_contract") or "")
+            in_kind = str(consumer.get("input_contract") or "")
+            if out_kind and in_kind and out_kind != in_kind and in_kind not in ("any",):
+                errors.append(
+                    f"Contract mismatch on {source} -> {target}: {source} produces '{out_kind}', but {target} "
+                    f"needs '{in_kind}'. Reorder the graph or insert a squad that converts between them.")
         return list(dict.fromkeys(errors))
 
     # --- Saving ---------------------------------------------------------------------------
@@ -538,6 +571,9 @@ class ManagerPattern(LeadPattern):
             brief["input"] = _lead_cap(state.outputs.get(previous["id"]) or state.results.get(previous["id"]),
                                        LEAD_CAPS["latest"])
             brief["input_from"] = f"{previous['id']}, {previous['agent']}"
+            produced = str((state.squads.get(previous["agent"]) or {}).get("output_contract") or "")
+            if produced:
+                brief["produced_contract"] = produced
         parameters: dict[str, Any] = {**(state.run.request.parameters or {}), "manager": brief}
         if previous:
             handoff = self._handoff(state, previous)

@@ -4483,7 +4483,9 @@ class LeadPattern(BasePattern):
         lines = [f"The Manager, who coordinates several squads, gave your squad this objective{f' as {task_id}' if task_id else ''}.",
                  f"Expected output: {_lead_cap(brief.get('expected_output'), LEAD_CAPS['expected_output']) or 'Not specified.'}"]
         if brief.get("input"):
-            lines += ["", f"Input from the previous squad ({brief.get('input_from') or 'an earlier squad'}):",
+            produced = str(brief.get("produced_contract") or "").strip()
+            label = f" (it produced '{produced}')" if produced else ""
+            lines += ["", f"Input from the previous squad ({brief.get('input_from') or 'an earlier squad'}){label}:",
                       _lead_cap(brief["input"], LEAD_CAPS["latest"])]
         handoff = str(brief.get("handoff_folder") or "").strip()
         if handoff:
