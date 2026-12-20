@@ -1,0 +1,15 @@
+{
+  "name": "exit",
+  "description": "No command fits; the model writes NONE.",
+  "question": "deploy to production",
+  "input": {
+    "skill": "project-tests",
+    "commands": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  "tool_results": [],
+  "model_reply": "NONE no command deploys",
+  "expected_status": "nothing_found"
+}

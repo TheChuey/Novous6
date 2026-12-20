@@ -1,0 +1,14 @@
+{
+  "name": "missing-input",
+  "description": "Fewer than two commands to choose among.",
+  "question": "run the tests",
+  "input": {
+    "skill": "project-tests",
+    "commands": [
+      "pytest"
+    ]
+  },
+  "tool_results": [],
+  "model_reply": "NONE only one command",
+  "expected_status": "nothing_found"
+}

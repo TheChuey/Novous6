@@ -1,0 +1,17 @@
+{
+  "name": "normal",
+  "description": "A document with an answering passage (success).",
+  "question": "how is leave accrued",
+  "input": {
+    "document_id": "hr/leave-policy.md",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "read_knowledge_branch_document",
+      "output": "{\"path\": \"hr/leave-policy.md\", \"chunks\": 2, \"content\": \"Leave accrues each month of service.\\\\n\\\\nUnused leave carries over to the next year.\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}

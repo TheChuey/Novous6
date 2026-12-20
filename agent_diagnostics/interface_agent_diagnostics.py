@@ -4,10 +4,29 @@ from fastapi import APIRouter, HTTPException
 import httpx
 import ollama
 
+from pydantic import BaseModel, Field
+
 from .logic_agent_diagnostics import check_model, describe, diagnostics, refine_suggestions, suggest
-from .parts_diagnostics import list_parts, run_part_cases
+from .parts_diagnostics import list_parts, run_part_cases, run_part_once
 from .schemas_agent_diagnostics import DiagnosticCase, DiagnosticSelection, ModelCheck, SuggestionRefinement
 from parts.logic_parts import PartError
+
+
+class PartTry(BaseModel):
+    """One ad-hoc run of a part: a question, the single input, and an optional model."""
+
+    question: str = ""
+    input: dict = Field(default_factory=dict)
+    model: str = ""
+
+
+class PartRun(BaseModel):
+    """Run a part's recorded cases. ``replay`` feeds each case's recorded model_reply instead of the live
+    model (deterministic, one run); otherwise the live model answers ``repeats`` times."""
+
+    model: str = ""
+    repeats: int | None = None
+    replay: bool = False
 
 __all__ = ["diagnostics", "router"]
 
@@ -119,11 +138,23 @@ def parts_list():
 
 
 @router.post("/parts/{part_id}/run")
-def parts_run(part_id: str, request: ModelCheck | None = None):
-    """Run a part's cases the number of times its bar asks and report whether it meets the bar."""
+def parts_run(part_id: str, request: PartRun | None = None):
+    """Run a part's cases: live against the model (default) or by replaying each case's recorded reply."""
+    req = request or PartRun()
     try:
-        return run_part_cases(part_id, model=(request.model if request else ""))
+        return run_part_cases(part_id, model=req.model, repeats=req.repeats, replay=req.replay)
     except PartError as exc:
         raise HTTPException(400, str(exc)) from exc
     except (TimeoutError, httpx.HTTPError, ollama.ResponseError) as exc:
         raise HTTPException(502, f"Could not run the part's cases: {exc}") from exc
+
+
+@router.post("/parts/{part_id}/try")
+def parts_try(part_id: str, request: PartTry):
+    """Run one part once, live, on a question and input you supply — testing an agent by hand."""
+    try:
+        return run_part_once(part_id, question=request.question, input_data=request.input, model=request.model)
+    except PartError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (TimeoutError, httpx.HTTPError, ollama.ResponseError) as exc:
+        raise HTTPException(502, f"Could not run the part: {exc}") from exc

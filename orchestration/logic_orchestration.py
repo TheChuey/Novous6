@@ -4858,8 +4858,7 @@ class LeadPattern(BasePattern):
             context = self._part_context(state, agent, model, item)
             result = part_api.run_part(part, ptask, context)
             statuses.append(result.status)
-            if result.status == "success" and isinstance(result.deliverable, list):
-                records.extend(result.deliverable)
+            records.extend(self._part_records(pdef, result))
             notes.append(f"item {ptask.item_id} ({self._item_label(item)}): {result.status}"
                          + (f" — {'; '.join(result.problems)}" if result.problems else ""))
         state.part_deliverables[task["id"]] = records
@@ -4871,6 +4870,34 @@ class LeadPattern(BasePattern):
                                 {"summary": "Part completed", "status": "success"})
         return summary, None
 
+    @staticmethod
+    def _part_records(pdef: Any, result: "part_api.PartResult") -> list[dict[str, Any]]:
+        """Normalise one part run's deliverable into chainable records, whatever its mode returned:
+        a list of dicts (pick) stays; a list of strings (list mode) and a single dict (write/label/command)
+        are wrapped and tagged with the part's output-contract kind plus a generic ``text`` field, so the
+        next part's ``_part_items`` can read the value by its input kind or by ``text``."""
+        if result.status != "success":
+            return []
+        deliverable = result.deliverable
+        kind = pdef.output_contract.kind
+        records: list[dict[str, Any]] = []
+        if isinstance(deliverable, list):
+            for entry in deliverable:
+                if isinstance(entry, dict):
+                    records.append(entry)
+                elif str(entry).strip():
+                    records.append({kind: str(entry), "text": str(entry)})
+        elif isinstance(deliverable, dict):
+            record = dict(deliverable)
+            value = record.get("text") or record.get("note") or record.get("label") or record.get("result")
+            if value:
+                record.setdefault(kind, value)
+                record.setdefault("text", value)
+            records.append(record)
+        elif str(deliverable or "").strip():
+            records.append({kind: str(deliverable), "text": str(deliverable)})
+        return records
+
     def _part_items(self, state: _LeadState, pdef: Any,
                     previous: dict[str, Any] | None) -> list[dict[str, Any]]:
         """The single inputs this part works on: one per record of the previous part's deliverable that fits
@@ -4880,16 +4907,19 @@ class LeadPattern(BasePattern):
         prev_records = state.part_deliverables.get(previous["id"]) if previous else None
         if prev_records:
             for record in prev_records:
+                if not isinstance(record, dict):
+                    continue
                 if kind in ("url", "pdf_url"):
-                    value = record.get("url")
+                    value = record.get("url") or record.get(kind)
                     if value:
-                        items.append({"url": value, "title": record.get("title", "")})
-                elif kind in ("passage", "note", "text", "passages"):
-                    value = record.get("quote") or record.get("text") or record.get("note")
+                        items.append({"url": value, kind: value, "title": record.get("title", "")})
+                elif kind in ("passage", "passages", "note", "section", "text"):
+                    value = record.get("quote") or record.get("text") or record.get("note") or record.get(kind)
                     if value:
-                        items.append({"passage": value, "url": record.get("url", "")})
+                        items.append({"passage": value, "passages": [value], "text": value,
+                                      "url": record.get("url", "")})
                 elif kind in ("document_id", "file_path", "query"):
-                    value = record.get(kind) or record.get("url")
+                    value = record.get(kind) or record.get("text") or record.get("url")
                     if value:
                         items.append({kind: value})
         if not items:

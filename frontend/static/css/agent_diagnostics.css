@@ -1,3 +1,4 @@
+/* --- Legacy simulated-testing view (#diagnostics) --------------------------------------- */
 .diag-page { max-width: 1500px; margin: auto; padding: 1rem; }
 .diag-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 1rem; }
 .diag-card { padding: 1rem; min-width: 0; }
@@ -7,34 +8,175 @@
 .diag-form textarea { resize: vertical; font-family: monospace; }
 .diag-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .diag-page pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow: auto; }
-.diag-agent, #assistance:not(:empty) { padding: .75rem; border: 1px solid #596272; border-radius: .35rem; }
+.diag-agent, #assistance:not(:empty) { padding: .75rem; border: 1px solid var(--border-color); border-radius: .35rem; }
 .diag-agent p { margin: .4rem 0; }
 .diag-advanced { padding-top: .75rem; }
 .diag-results section, #suggestion-preview section { margin-top: .75rem; }
-.diag-results details { margin: .6rem 0; }
 .diag-status { min-height: 1.5em; }
 @media (max-width: 850px) { .diag-grid { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .diag-form { grid-template-columns: 1fr; } }
 
-/* --- Novus7 parts panel ----------------------------------------------------------------- */
-.parts-panel { padding: 16px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-.parts-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.parts-header h2 { margin: 0; font-size: 1.05rem; }
-.parts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-.parts-card { border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px; background: rgba(255,255,255,0.03); }
-.parts-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.parts-id { font-size: 0.78rem; opacity: 0.75; }
-.parts-contract { margin-left: auto; font-size: 0.8rem; padding: 2px 8px; border-radius: 999px; background: rgba(120,160,255,0.18); }
-.parts-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.8rem; margin: 8px 0; opacity: 0.85; }
-.parts-muted { opacity: 0.7; font-size: 0.82rem; }
-.parts-actions { margin: 6px 0; }
-.parts-result { margin-top: 6px; font-size: 0.85rem; }
-.parts-result-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.parts-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
-.parts-ok, .parts-badge.parts-ok { background: rgba(80,200,120,0.22); color: #9af0bd; }
-.parts-fail, .parts-badge.parts-fail { background: rgba(240,100,100,0.20); color: #ffb3b3; }
-.parts-cases { list-style: none; padding-left: 0; margin: 4px 0 0; }
-.parts-case { padding: 2px 0; }
-.parts-case.parts-pass strong { color: #9af0bd; }
-.parts-case.parts-fail strong { color: #ffb3b3; }
-.parts-case.parts-unassessed strong { color: #e0c070; }
+/* --- Sub-tab bar (Parts | Simulated testing) -------------------------------------------- */
+.diag-subtabs {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  padding: 0 1.5rem;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+}
+.diag-subtab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  padding: 0.7rem 0.9rem;
+  font: inherit;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+.diag-subtab:hover { color: var(--text-main); }
+.diag-subtab.active { color: var(--text-main); border-bottom-color: var(--primary); }
+.diag-subtab-hint { font-size: 0.72rem; color: var(--text-muted); }
+.diag-subtab.active .diag-subtab-hint { color: var(--primary); }
+
+/* --- View shells ------------------------------------------------------------------------ */
+.diag-view { flex: 1; min-height: 0; }
+/* The hidden view must win over the id-specific display rules below, so a switch truly hides it. */
+.diag-view[hidden] { display: none !important; }
+#parts-panel.diag-view { display: flex; flex-direction: column; overflow: hidden; }
+
+/* --- Parts view: top bar + list/detail body --------------------------------------------- */
+.part-shell { flex: 1; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.part-topbar {
+  display: flex;
+  align-items: baseline;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1.5rem;
+  border-bottom: 1px solid var(--border-color);
+}
+.part-topbar h2 { margin: 0; font-size: 1.05rem; }
+
+.part-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+
+/* Sidebar: scrolls on its own, never fights the page. */
+.part-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem;
+  border-right: 1px solid var(--border-color);
+  background: var(--bg-card);
+}
+.part-search { position: sticky; top: 0; z-index: 1; width: 100%; margin-bottom: 0.6rem; }
+.part-list { display: flex; flex-direction: column; gap: 0.1rem; }
+.part-group { display: flex; flex-direction: column; gap: 0.15rem; }
+.part-group + .part-group { margin-top: 0.75rem; }
+.part-group[hidden] { display: none; }
+.part-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.3rem 0.1rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+}
+.part-group-count {
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  font-size: 0.68rem;
+  letter-spacing: 0;
+}
+.part-item {
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.part-item[hidden] { display: none; }
+.part-item:hover { background: var(--bg-elev); }
+.part-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.part-item[aria-current="true"] {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.45);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.part-item-name { font-size: 0.9rem; font-weight: 600; }
+.part-item-sub { font-size: 0.74rem; color: var(--text-muted); font-family: Consolas, monospace; }
+
+/* Detail pane: scrolls on its own. */
+.part-main { min-height: 0; overflow-y: auto; padding: 1.25rem 1.5rem; }
+.part-detail { display: flex; flex-direction: column; gap: 1rem; max-width: 900px; }
+.part-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.part-head-main { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; min-width: 0; }
+.part-head-main h2 { margin: 0; font-size: 1.3rem; }
+.part-id { font-size: 0.8rem; color: var(--text-muted); font-family: Consolas, monospace; }
+.part-badges { display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+.part-arrow { color: var(--text-muted); }
+.part-desc { margin: 0; color: var(--text-main); }
+.part-chips { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; font-size: 0.84rem; }
+.part-chips > span { display: inline-flex; gap: 0.35rem; }
+
+.part-section { display: flex; flex-direction: column; gap: 0.6rem; }
+.part-section .card-head { margin-bottom: 0; }
+.part-section .card-head h3 { font-size: 0.98rem; }
+.part-label { font-size: 0.8rem; color: var(--text-muted); }
+.part-field { width: 100%; resize: vertical; }
+.part-mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.82rem; }
+.part-try-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.part-try-row .form-input { flex: 1; min-width: 180px; }
+
+/* Result blocks (shared by Run cases and Try it). */
+.part-result:empty { display: none; }
+.part-result { display: flex; flex-direction: column; gap: 0.4rem; }
+.part-result-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.part-result-label { margin: 0.25rem 0 0; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.part-pre {
+  margin: 0;
+  padding: 0.65rem;
+  background: var(--bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 20rem;
+  font: 0.78rem/1.5 Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.part-case-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.part-case { display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; overflow-wrap: anywhere; }
+.part-case-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 999px; background: var(--text-muted); }
+.part-case.is-pass .part-case-dot { background: var(--success); }
+.part-case.is-fail .part-case-dot { background: var(--danger); }
+.part-case.is-unassessed .part-case-dot { background: var(--warning); }
+
+/* The fixed line the part expects back + the per-case expandable exchange view. */
+.part-btn-row { display: inline-flex; gap: 0.4rem; flex-wrap: wrap; }
+.part-contract-box { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.5rem 0.6rem; background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: 6px; }
+.part-contract-box code { color: var(--text-main); font-family: Consolas, monospace; overflow-wrap: anywhere; }
+.part-case-detail { border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-dark); }
+.part-case-detail > summary { cursor: pointer; padding: 0.45rem 0.55rem; list-style: none; }
+.part-case-detail > summary::-webkit-details-marker { display: none; }
+.part-case-detail > summary::before { content: "▸"; color: var(--text-muted); font-size: 0.75rem; }
+.part-case-detail[open] > summary::before { content: "▾"; }
+.part-case-body { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0.6rem 0.6rem; }
+
+@media (max-width: 760px) {
+  .part-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .part-sidebar { border-right: none; border-bottom: 1px solid var(--border-color); max-height: 38vh; }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "has-issues",
+  "description": "A bare except is found; the model labels ISSUES.",
+  "question": "review this file",
+  "input": {
+    "file_path": "src/risky.py"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"path\": \"src/risky.py\", \"content\": \"def run():\\n    try:\\n        work()\\n    except:\\n        pass\\n\"}"
+    }
+  ],
+  "model_reply": "LABEL ISSUES",
+  "expected_status": "success"
+}

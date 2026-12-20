@@ -1,0 +1,23 @@
+id: file-finder
+name: File Finder
+description: Map a folder and choose the files that match the question.
+version: 1
+kind: agent
+mode: pick
+objective: |
+  Code has listed the files under one folder, each as its own numbered group. Choose the files whose
+  path matches the question. If none do, say so with the NONE line.
+input_contract:
+  kind: file_path
+  description: One folder and one question.
+output_contract:
+  kind: file_path
+  description: The chosen file paths.
+options: the numbered files (one lettered line each, letter a)
+output_line: "PICK <n> a   (one line per matching file)   or   SKIP <n> <why>"
+exit: "NONE <why>   when no file matches"
+tools:
+  - map_files
+skills: []
+limits: {model: "", max_tool_rounds: 2, retries: 1, timeout_s: 300}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

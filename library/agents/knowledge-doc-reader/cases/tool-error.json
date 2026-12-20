@@ -1,0 +1,17 @@
+{
+  "name": "tool-error",
+  "description": "The document could not be read.",
+  "question": "how is leave accrued",
+  "input": {
+    "document_id": "hr/missing.md",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "read_knowledge_branch_document",
+      "output": "{\"error\": \"document not found\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

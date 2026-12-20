@@ -1,0 +1,9 @@
+{
+  "name": "missing-input",
+  "description": "No document id.",
+  "question": "how is leave accrued",
+  "input": {},
+  "tool_results": [],
+  "model_reply": "NONE no document",
+  "expected_status": "nothing_found"
+}

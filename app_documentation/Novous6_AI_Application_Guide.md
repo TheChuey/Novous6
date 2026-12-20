@@ -23,23 +23,53 @@ and port. Start Ollama and make sure the selected models are installed before st
 the browser UI and non-inference features work without running a squad.
 
 Use the **Orchestrator Manager** page to define a graph that coordinates squads. Use **Squad Developer**
-to create Leads, squads, and their prompts. The **Support** menu opens Runs, Tools, Inventory, Knowledge,
-File Manager, and MCP Servers. Run Inspector (`/run-inspector`) shows a run's timeline, context,
-scratchpad, artifacts, routing, and final answer. Squad Python runs use the isolated code execution
-component.
+to create Leads, squads, and their prompts. Its toolbar adds members to a squad: **+ Sub-agent**, a
+**+ Part** menu (the one-job Novous7 agents in `library/agents/`), a **+ Novous step** menu (the
+deterministic stages Novous runs itself), and a **+ Micro agent** menu. **Diagnose & test** opens Agent
+Diagnostics for the selected member (see below). The **Support** menu opens Runs, Tools, Inventory,
+Knowledge, File Manager, and MCP Servers. The **Inventory** tab lists everything a squad can be built
+from — tools, agents, sub-agents, **parts**, micro agents, **Novous steps** and skills — each searchable,
+with a **Diagnose & test** button on parts and a **View Python code** button on steps. Run Inspector
+(`/run-inspector`) shows a run's timeline, context, scratchpad, artifacts, routing, and final answer.
+Squad Python runs use the isolated code execution component.
 
 ## Agent Diagnostics & Stability Control
 
-Agent Diagnostics & Stability Control tests one subagent or micro agent on a user-supplied assignment.
-Open `/agent-diagnostics` on the running Novous server, or select a subagent in Squad Developer and choose
-**Diagnose selected agent**. Select an attached micro agent and choose **Diagnose** to test it separately.
-The page identifies a saved definition or an unsaved subagent snapshot; testing never saves the squad.
+Open `/agent-diagnostics` on the running Novous server. The page has two sub-tabs:
 
-The design guide is one job per agent, with an explicit input, output and boundary. Several tool calls can
-support that one job; unrelated jobs belong in another agent or in code. The tentative one-job review is
-model-generated guidance, not automatic enforcement.
+- **Parts** — the Novous7 one-job agents in `library/agents/`. This is the default view.
+- **Simulated testing** — the tool for one subagent or micro agent on a user-supplied assignment.
 
-### Prepare and run a test
+From Squad Developer, **Diagnose & test** opens this page for the selected member and routes by kind: a
+**part** opens the Parts tab with that part selected; a **sub-agent** opens the Simulated testing form
+ready to test it; a **micro agent**'s own **Diagnose** opens Simulated testing. With nothing selected the
+button still opens the page on the Parts list. Testing never saves the squad.
+
+### Parts tab
+
+The Parts tab lists every part, grouped by its job (find & read, judge, write queries, write prose, build),
+and shows each part's input→output contract, model, reliability bar and recorded cases. Pick a part, then:
+
+- **Replay recorded** runs its saved cases using each case's known-good model reply — deterministic, one
+  run per case, so it shows how the part behaves when the model answers as expected (code prepares the
+  options, the model makes one constrained choice, code checks and assembles the result).
+- **Run against model** calls the live local model `reliability_bar.repeats` times per case, to measure how
+  reliably this model produces the one fixed line the part needs.
+- **Try it** runs the part once on your own input.
+
+Each case expands to show what was sent to the model (system and user text), the recorded example reply,
+what the model actually replied, the assembled deliverable, and any problems — so a failure is easy to read.
+See [`library/agents/PARTS_FIELD_GUIDE.md`](../library/agents/PARTS_FIELD_GUIDE.md) for the part table and
+[NOVOUS7_AGENT_PARTS_AND_MATRIX.md](NOVOUS7_AGENT_PARTS_AND_MATRIX.md) for the full reference.
+
+### Simulated testing (subagents and micro agents)
+
+The Simulated testing tab identifies a saved definition or an unsaved subagent snapshot. The design guide is
+one job per agent, with an explicit input, output and boundary. Several tool calls can support that one job;
+unrelated jobs belong in another agent or in code. The tentative one-job review is model-generated guidance,
+not automatic enforcement.
+
+#### Prepare and run a test
 
 1. Select the agent. Its stated job, available tools and default model appear at the top; expand **Agent prompt**
    to see the prompt. Available tools are not necessarily tools it will actually use.
@@ -58,7 +88,7 @@ model-generated guidance, not automatic enforcement.
    repeats and optional expectations. Then choose **Run diagnostic**. Save cases for reuse; completed runs
    are available in **Saved runs**.
 
-### Simulated tools and results
+#### Simulated tools and results
 
 Simulated mode is the default: external subagent tools, external micro-agent tools and skill commands are
 replaced by exact fixtures. A fixture is a JSON object with a `tool` name, an `args` object, and a string
@@ -90,7 +120,7 @@ expectation status are separate: optionally check an expected execution status a
 specified text. With neither, the result is **unassessed**. A matching status or substring is not a full
 quality or evidence check.
 
-### Safety and limitations
+#### Safety and limitations
 
 Live mode requires confirmation and may access the network, modify files or execute skills. Neither mode is an
 OS sandbox. The selected model still runs in simulated mode. Cancellation and timeouts are cooperative: a live
@@ -307,6 +337,15 @@ When the request or the picker names a plan run:
 - the Manager's state says Topic Explorer is not needed, so it sends the Research Squad first.
 
 The plans for the picker come from `GET /api/orchestration/topic-plans`.
+
+## Agents are parts
+
+Novous7 builds its agents as **parts**: one folder per agent under `library/agents/<id>/`, each doing one
+job with one input and one output, driven by a single runner (`parts.run_part`). Code prepares a closed set
+of options and checks the model's fixed-line reply; the model never writes a quote, URL or number by hand.
+Agents chain into squads by matching contracts. The full reference — the runner, the five modes, the
+two-layer checks (strict evidence, tunable layout), the agent-package format and the agent matrix — is in
+[NOVOUS7_AGENT_PARTS_AND_MATRIX.md](NOVOUS7_AGENT_PARTS_AND_MATRIX.md).
 
 ## Software structure
 

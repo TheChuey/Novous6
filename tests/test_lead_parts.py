@@ -100,7 +100,11 @@ def test_part_items_maps_contract_kind_to_fields():
     state = _state(["x", "note-writer"], {"note-writer": passage_part},
                    deliverables={"T1": [{"quote": "a quote", "url": "u"}, {"quote": "another"}]})
     items = pattern._part_items(state, passage_part, previous={"id": "T1", "agent": "x"})
-    assert items == [{"passage": "a quote", "url": "u"}, {"passage": "another", "url": ""}]
+    # Items carry the value under several aliases (passage/passages/text) so any prepare finds it.
+    assert items == [
+        {"passage": "a quote", "passages": ["a quote"], "text": "a quote", "url": "u"},
+        {"passage": "another", "passages": ["another"], "text": "another", "url": ""},
+    ]
 
 
 def test_research_lite_squad_is_runnable_with_part_members():

@@ -1,0 +1,16 @@
+{
+  "name": "invalid-reply",
+  "description": "A label outside the set is refused.",
+  "question": "review this file",
+  "input": {
+    "file_path": "src/clean.py"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"path\": \"src/clean.py\", \"content\": \"def add(a, b):\\n    return a + b\\n\"}"
+    }
+  ],
+  "model_reply": "LABEL MAYBE",
+  "expected_status": "error"
+}

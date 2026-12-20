@@ -26,7 +26,7 @@ import { openMicroMaker } from './micro/micro_maker.js';
 import { microColor } from './micro/micro_colors.js';
 import {
   CANVAS, DEFAULT_MODEL_LABEL, FINISH, LIMIT_RANGES, NODE_RANGES, START, addEdge, addLead, addMember, allIds,
-  NOVOUS_STEPS, addNovousStep, attachMicro, attachPair, autoLayout, detachMicro, microProblem, microRows, checkDraft, connectProblem, curveControl, draftFromDetail, draftFromStored,
+  NOVOUS_STEPS, addNovousStep, addPart, attachMicro, attachPair, autoLayout, detachMicro, microProblem, microRows, checkDraft, connectProblem, curveControl, draftFromDetail, draftFromStored,
   edgeShape, executionOrder, fillTemplate, idLockReason, idTaken, insertIntoEdge, isConnected, layoutOrder, nearestEdge,
   pipelineDepths, placeInOrder,
   refreshSquadAgents, removeAgent, removeEdge, renameAgent, safeLabel, safeLabelEdit, savePayload, squadAgentsText,
@@ -81,6 +81,7 @@ export function renderSquadDeveloper(container, payload = null) {
     starterOnClick: readStarterOnClick(),
     restored: null,  // { savedAt, stale } when unsaved work was restored from the squad's draft
     microDefs: {},     // micro agent definitions this squad can attach: { id: detail }
+    partDefs: [],      // parts the + Part menu offers: [{ id, name, mode, tools, description }] (loaded once)
     pendingPair: '',   // the first micro agent of a Lead pair being chosen
     skillCatalog: [],  // the sections of library/skills, each with its skills (GET /api/skills)
     runPaths: null,    // the folders the open squad's last run used: { output, assets, assets_exists, files } or null
@@ -134,6 +135,10 @@ export function renderSquadDeveloper(container, payload = null) {
               <option value="">+ Novous step…</option>
               ${Object.entries(NOVOUS_STEPS).map(([id, step]) => `<option value="${id}">${esc(step.name)}</option>`).join('')}
             </select>
+            <select class="form-select sf-novous-step" data-role="add-part" aria-label="Add a part"
+                    title="Parts: one-job agents (library/agents/). Code prepares the options, the model makes one constrained choice, and code checks and assembles the result. Added unconnected.">
+              <option value="">+ Part…</option>
+            </select>
             <select class="form-select sf-novous-step" data-role="micro-agent" aria-label="Attach a micro agent"
                     title="Micro agents: small helpers with one job (fact check, tool-call test, code review, edit). Select a sub-agent to attach one (they run in parallel on its turn), or the Lead to give it a pair.">
               <option value="">+ Micro agent…</option>
@@ -149,7 +154,7 @@ export function renderSquadDeveloper(container, payload = null) {
             <button class="btn btn-sm btn-primary" type="button" data-act="save">Save squad</button>
             <button class="btn btn-sm" type="button" data-act="test-run" title="Run the saved squad and watch its context live">Test run</button>
             <button class="btn btn-sm" type="button" data-act="diagnose-agent"
-                    title="Test the selected sub-agent independently">Diagnose selected agent</button>
+                    title="Open Agent Diagnostics. Select a sub-agent or part first to open it ready to test; otherwise it opens the Parts list.">Diagnose &amp; test</button>
             <button class="btn btn-sm" type="button" data-act="micro-test"
                     title="Try a micro agent: it runs one tool and Python checks the call and the answer against the real result">Test micro agent</button>
           </div>
@@ -185,6 +190,12 @@ export function renderSquadDeveloper(container, payload = null) {
     const id = event.target.value;
     event.target.value = '';
     if (id && state.draft && editable()) addNovousStepNow(id);
+  });
+  // "+ Part": an existing one-job agent (library/agents/), added unconnected.
+  $('add-part').addEventListener('change', event => {
+    const id = event.target.value;
+    event.target.value = '';
+    if (id && state.draft && editable()) addPartNow(id);
   });
   // "+ Micro agent": attach to the selected sub-agent, or (two picks) give the Lead a pair.
   $('micro-agent').addEventListener('change', event => {
@@ -237,6 +248,33 @@ export function renderSquadDeveloper(container, payload = null) {
     select.innerHTML = `<option value="">${state.pendingPair ? `Pair ${esc(microName(state.pendingPair))} with…` : '+ Micro agent…'}</option>`
       + defs.map(d => `<option value="${esc(d.id)}" title="${esc(d.focus)}">${esc(d.name)} (${esc(d.role)})</option>`).join('')
       + '<option value="__new__">New micro agent…</option>';
+  }
+
+  // The parts are the same for every squad, so fetch the list once and keep it.
+  async function loadPartDefs() {
+    if (!state.partDefs.length) {
+      try {
+        const data = await Api.getParts();
+        state.partDefs = (data.parts || []).map(part => ({
+          id: part.id, name: part.name || part.id, mode: part.mode,
+          tools: part.tools || [], description: part.description || '',
+        })).sort((a, b) => a.name.localeCompare(b.name));
+      } catch {
+        state.partDefs = [];
+      }
+    }
+    renderPartSelect();
+  }
+
+  function renderPartSelect() {
+    const select = $('add-part');
+    if (!select) return;
+    select.innerHTML = '<option value="">+ Part…</option>'
+      + state.partDefs.map(part => `<option value="${esc(part.id)}" title="${esc(part.description)}">${esc(part.name)} (${esc(part.mode || 'part')})</option>`).join('');
+  }
+
+  function partDef(id) {
+    return state.partDefs.find(part => part.id === id) || { name: id };
   }
 
   function microName(id) {
@@ -1067,8 +1105,12 @@ export function renderSquadDeveloper(container, payload = null) {
     const novous = $('novous-step');
     novous.disabled = !canEdit;
     $('micro-agent').disabled = !canEdit;
-    for (const option of novous.options) {
-      if (option.value) option.disabled = Boolean(draft && allIds(draft).includes(option.value));
+    const partSelect = $('add-part');
+    partSelect.disabled = !canEdit;
+    for (const select of [novous, partSelect]) {
+      for (const option of select.options) {
+        if (option.value) option.disabled = Boolean(draft && allIds(draft).includes(option.value));
+      }
     }
     container.querySelector('[data-act="save"]').disabled = !canEdit || !state.dirty;
     container.querySelector('[data-act="squad-starter"]').disabled = !canEdit;
@@ -1146,6 +1188,22 @@ export function renderSquadDeveloper(container, payload = null) {
       renderToolbar();
       markDirty();
       say(`Added the ${step.name} step. Connect it into the pipeline where it should run.`);
+      squadStarter?.refresh();
+    } catch (error) {
+      say(error.message, 'warning');
+    }
+  }
+
+  function addPartNow(id) {
+    try {
+      const part = addPart(state.draft, id, partDef(id));
+      state.selection = { type: 'node', id: part.agent_id };
+      syncAgentList();
+      renderCanvas();
+      renderInspector();
+      renderToolbar();
+      markDirty();
+      say(`Added the ${part.name} part. Connect it into the pipeline where it should run.`);
       squadStarter?.refresh();
     } catch (error) {
       say(error.message, 'warning');
@@ -2258,11 +2316,17 @@ export function renderSquadDeveloper(container, payload = null) {
       if (starterShowing()) starter.flush();
       squadStarter?.flush();
       const found = selectedAgent();
-      if (!found || found.isLead || found.agent.programmatic) {
-        say('Select a sub-agent to diagnose.', 'warning');
+      const agent = found && !found.isLead && !found.agent.programmatic ? found.agent : null;
+      // A sub-agent opens the simulated-testing form ready to test; a part (or nothing selected) opens the
+      // Parts tab — with that part preselected when one is selected. Either way the page always opens.
+      if (agent && !state.partDefs.some(part => part.id === agent.agent_id)) {
+        openDiagnostics('subagent', agent.agent_id, state.dirty || !agent.exists ? agent : null);
         return;
       }
-      openDiagnostics('subagent', found.agent.agent_id, state.dirty || !found.agent.exists ? found.agent : null);
+      try {
+        if (agent) sessionStorage.setItem('novous.parts.diagnose', agent.agent_id);
+      } catch { /* storage unavailable */ }
+      window.location.assign('/agent-diagnostics');
       return;
     }
     if (act === 'discard-draft') { await discardDraft(); return; }
@@ -2346,6 +2410,7 @@ export function renderSquadDeveloper(container, payload = null) {
     }).catch(() => {}),
     Api.getRagBases().then(data => { state.knowledgeBases = data.bases || []; }).catch(() => {}),
     Api.listSkills().then(data => { state.skillCatalog = data.sections || []; }).catch(() => {}),
+    loadPartDefs(),
   ]).then(() => {
     if (disposed) return;
     if (payload?.create) { newForm.classList.remove('hidden'); newForm.querySelector('[name="name"]').focus(); }

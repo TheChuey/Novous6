@@ -1,0 +1,17 @@
+{
+  "name": "misleading-evidence",
+  "description": "Passages exist but none answers; the model writes NONE.",
+  "question": "how is leave accrued",
+  "input": {
+    "document_id": "hr/parking.md",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "read_knowledge_branch_document",
+      "output": "{\"path\": \"hr/parking.md\", \"chunks\": 1, \"content\": \"Parking permits are issued at reception.\\\\n\\\\nVisitors use the north lot.\"}"
+    }
+  ],
+  "model_reply": "NONE no passage is about leave accrual",
+  "expected_status": "nothing_found"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "normal",
+  "description": "Links that fit are listed; the model picks one (success).",
+  "question": "measles incubation period",
+  "input": {
+    "url": "https://www.who.int/measles"
+  },
+  "tool_results": [
+    {
+      "tool": "page_links",
+      "output": "{\"url\": \"https://www.who.int/measles\", \"title\": \"Measles\", \"total\": 2, \"shown\": 2, \"links\": [{\"text\": \"Measles incubation period and symptoms\", \"url\": \"https://www.who.int/measles/incubation\", \"kind\": \"page\"}, {\"text\": \"Contact us\", \"url\": \"https://www.who.int/contact\", \"kind\": \"page\"}]}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}

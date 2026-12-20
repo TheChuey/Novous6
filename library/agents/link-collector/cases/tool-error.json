@@ -1,0 +1,16 @@
+{
+  "name": "tool-error",
+  "description": "The page could not be read.",
+  "question": "measles incubation period",
+  "input": {
+    "url": "https://broken.example"
+  },
+  "tool_results": [
+    {
+      "tool": "page_links",
+      "output": "{\"links\": [], \"total\": 0, \"shown\": 0, \"title\": \"\", \"error\": \"The page could not be reached.\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

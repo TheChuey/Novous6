@@ -1,0 +1,14 @@
+{
+  "name": "missing-input",
+  "description": "The tree has no files.",
+  "question": "where is the leave policy",
+  "input": {},
+  "tool_results": [
+    {
+      "tool": "map_files",
+      "output": "{\"name\": \"\", \"path\": \"\", \"type\": \"directory\", \"children\": []}"
+    }
+  ],
+  "model_reply": "NONE no files",
+  "expected_status": "nothing_found"
+}

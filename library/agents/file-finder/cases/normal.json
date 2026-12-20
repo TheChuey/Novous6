@@ -1,0 +1,16 @@
+{
+  "name": "normal",
+  "description": "Matching files are listed; the model picks one (success).",
+  "question": "where is the leave policy",
+  "input": {
+    "folder": "docs"
+  },
+  "tool_results": [
+    {
+      "tool": "map_files",
+      "output": "{\"name\": \"docs\", \"path\": \"docs\", \"type\": \"directory\", \"children\": [{\"name\": \"leave-policy.md\", \"path\": \"docs/leave-policy.md\", \"type\": \"file\"}, {\"name\": \"readme.md\", \"path\": \"docs/readme.md\", \"type\": \"file\"}]}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}

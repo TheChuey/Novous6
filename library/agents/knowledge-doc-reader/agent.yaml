@@ -1,0 +1,23 @@
+id: knowledge-doc-reader
+name: Knowledge Doc Reader
+description: Read one indexed document and return the passages that answer one question.
+version: 1
+kind: agent
+mode: pick
+objective: |
+  Code has read one indexed document and split it into lettered passages under group 1. Choose the
+  passages that answer the question. If none do, say so with the NONE line.
+input_contract:
+  kind: document_id
+  description: One document path and one question.
+output_contract:
+  kind: passages
+  description: Exact passages from the document.
+options: the lettered passages under group 1 (the document)
+output_line: "PICK 1 <letter>   (one line per answering passage)   or   SKIP 1 <why>"
+exit: "NONE <why>   when no passage answers the question"
+tools:
+  - read_knowledge_branch_document
+skills: []
+limits: {model: "", max_tool_rounds: 2, retries: 1, timeout_s: 300}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

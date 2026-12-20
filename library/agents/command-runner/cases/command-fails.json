@@ -1,0 +1,20 @@
+{
+  "name": "command-fails",
+  "description": "The command ran but did not pass.",
+  "question": "run the tests",
+  "input": {
+    "skill": "project-tests",
+    "commands": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  "tool_results": [
+    {
+      "tool": "run_skill",
+      "output": "{\"status\": \"ERROR\", \"result\": \"RESULT: FAIL 1 failed\", \"skill\": \"project-tests\", \"command\": \"pytest\"}"
+    }
+  ],
+  "model_reply": "RUN pytest all",
+  "expected_status": "error"
+}

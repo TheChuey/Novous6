@@ -4,6 +4,8 @@ The orchestration pillar coordinates a primary lead and ordered, single-purpose 
 
 The Lead pattern is specified in [LEAD_ORCHESTRATION.md](LEAD_ORCHESTRATION.md) and the Manager in [MANAGER_ORCHESTRATION.md](MANAGER_ORCHESTRATION.md); what real runs taught is in [LESSONS_orchestration.md](LESSONS_orchestration.md).
 
+**Novous7 parts.** A squad member may be a *part*: a self-contained one-job agent under `library/agents/<id>/`, run through `parts.run_part` (the same runner Agent Diagnostics uses). The Lead routes to a part and loops it over its items (ten URLs become ten page-reader tasks); code refuses a chain where one part's output contract does not satisfy the next part's input. See [app_documentation/NOVOUS7_AGENT_PARTS_AND_MATRIX.md](../app_documentation/NOVOUS7_AGENT_PARTS_AND_MATRIX.md) and [parts/README_parts.md](../parts/README_parts.md).
+
 ## Architecture
 
 ```

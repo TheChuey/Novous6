@@ -1,0 +1,9 @@
+{
+  "name": "missing-input",
+  "description": "No PDF URL.",
+  "question": "incubation period",
+  "input": {},
+  "tool_results": [],
+  "model_reply": "NONE no pdf",
+  "expected_status": "nothing_found"
+}

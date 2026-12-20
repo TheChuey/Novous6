@@ -1,0 +1,16 @@
+{
+  "name": "tool-error",
+  "description": "The file could not be read.",
+  "question": "default timeout",
+  "input": {
+    "file_path": "config/missing.txt"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"error\": \"File not found: config/missing.txt\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

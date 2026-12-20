@@ -2,12 +2,15 @@
   "name": "normal",
   "description": "Relevant results are returned; the model picks the on-topic ones (success).",
   "question": "measles incubation period",
-  "input": {"query": "measles incubation period"},
+  "input": {
+    "query": "measles incubation period"
+  },
   "tool_results": [
     {
       "tool": "internet_Search_URL_finder",
       "output": "{\"phrase\": \"measles incubation period\", \"search\": \"factual\", \"results\": [{\"title\": \"Measles - World Health Organization\", \"url\": \"https://www.who.int/measles\", \"source\": \"who.int\"}, {\"title\": \"Measles signs and symptoms\", \"url\": \"https://www.cdc.gov/measles\", \"source\": \"cdc.gov\"}], \"result_source\": \"web\"}"
     }
   ],
-  "expected_status": "success"
+  "expected_status": "success",
+  "model_reply": "PICK 1 a"
 }

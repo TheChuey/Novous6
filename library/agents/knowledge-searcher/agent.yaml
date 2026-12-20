@@ -1,0 +1,23 @@
+id: knowledge-searcher
+name: Knowledge Searcher
+description: Search one knowledge branch for a query and choose which document hits are on-topic.
+version: 1
+kind: agent
+mode: pick
+objective: |
+  Code has searched one knowledge branch and listed each document hit as its own numbered group with a
+  snippet. Choose the hits that are on-topic for the query. If none are, say so with the NONE line.
+input_contract:
+  kind: query
+  description: One query and one knowledge branch.
+output_contract:
+  kind: document_id
+  description: The chosen document paths.
+options: the numbered hits (one lettered line each, letter a)
+output_line: "PICK <n> a   (one line per on-topic hit)   or   SKIP <n> <why>"
+exit: "NONE <why>   when no hit is on-topic"
+tools:
+  - search_knowledge_branch
+skills: []
+limits: {model: "", max_tool_rounds: 2, retries: 1, timeout_s: 300}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

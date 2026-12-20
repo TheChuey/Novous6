@@ -19,8 +19,16 @@
                 title="Open the Novous Project Manager desktop app">Project Starter</button>
       </nav>
     </header>
-    <section id="parts-panel" class="parts-panel"></section>
-    <main id="diagnostics" class="main-content"></main>
+    <nav class="diag-subtabs" aria-label="Diagnostics views">
+      <button type="button" class="diag-subtab active" data-view="parts" aria-pressed="true">
+        Parts <span class="diag-subtab-hint">Novous7 agents</span>
+      </button>
+      <button type="button" class="diag-subtab" data-view="legacy" aria-pressed="false">
+        Simulated testing <span class="diag-subtab-hint">subagents &amp; micro agents</span>
+      </button>
+    </nav>
+    <section id="parts-panel" class="diag-view" aria-label="Parts"></section>
+    <main id="diagnostics" class="diag-view main-content" aria-label="Simulated testing" hidden></main>
   </div>
   <script type="module" src="/static/js/parts_panel.js"></script>
   <script type="module" src="/static/js/agent_diagnostics.js"></script>

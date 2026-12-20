@@ -1,0 +1,25 @@
+id: pdf-reader
+name: PDF Reader
+description: Read one PDF and return the passages that answer one question.
+version: 1
+kind: agent
+mode: pick
+objective: |
+  Code has searched one PDF and grouped the passages that contain the question's words by page. Choose
+  the passages that answer the question. If none do, say so with the NONE line.
+input_contract:
+  kind: pdf_url
+  description: One PDF URL and one question.
+output_contract:
+  kind: passages
+  description: Exact PDF passages, each with its page.
+options: the lettered passages under each page group
+output_line: "PICK <page> <letter>   (one line per answering passage)   or   SKIP <page> <why>"
+exit: "NONE <why>   when no passage answers the question"
+tools:
+  - find_in_pdf
+  - open_pdf
+  - read_pdf_pages
+skills: []
+limits: {model: "", max_tool_rounds: 4, retries: 1, timeout_s: 600}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

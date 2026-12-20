@@ -1,0 +1,16 @@
+{
+  "name": "tool-error",
+  "description": "The PDF could not be opened.",
+  "question": "incubation period",
+  "input": {
+    "pdf_url": "https://broken.example/x.pdf"
+  },
+  "tool_results": [
+    {
+      "tool": "find_in_pdf",
+      "output": "{\"title\": \"\", \"pages\": 0, \"terms\": [\"incubation\"], \"found\": [], \"error\": \"The PDF could not be reached.\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

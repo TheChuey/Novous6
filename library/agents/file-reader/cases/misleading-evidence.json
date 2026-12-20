@@ -1,0 +1,16 @@
+{
+  "name": "misleading-evidence",
+  "description": "Passages exist but none answers; the model writes NONE.",
+  "question": "default timeout",
+  "input": {
+    "file_path": "config/notes.txt"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"path\": \"config/notes.txt\", \"content\": \"This project was started in spring.\\\\n\\\\nThe logo is blue.\"}"
+    }
+  ],
+  "model_reply": "NONE no passage is about a timeout",
+  "expected_status": "nothing_found"
+}

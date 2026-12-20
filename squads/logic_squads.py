@@ -482,6 +482,18 @@ class SquadArchitect:
         node = self._describe_or_none(agent_id)
         if node is None:
             return {"id": agent_id, "missing": True}
+        if node.get("part"):
+            # A Novus7 part: its definition is library/agents/<id>/agent.yaml, not a root .md/.yaml, so
+            # definition_kind is None. Build the folder node from the part definition directly.
+            pdef = part_api.read_definition(agent_id)
+            part_path = part_api.part_folder(agent_id) / "agent.yaml"
+            return {
+                **node, "model": pdef.model, "prompt": pdef.objective.strip(),
+                "in_folder": part_path.parent.resolve() == folder.resolve(),
+                "remind_every_turn": False, "tool_reminder": "", "require_tool_call": False,
+                "skills": list(pdef.skills),
+                "required_commands": [],
+            }
         kind = agent_library.definition_kind(agent_id)
         path = agent_library._definition_file(kind, agent_id)
         if kind == "prompt":

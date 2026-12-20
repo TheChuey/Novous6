@@ -1,0 +1,20 @@
+{
+  "name": "normal",
+  "description": "A command runs and passes (success).",
+  "question": "run the tests",
+  "input": {
+    "skill": "project-tests",
+    "commands": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  "tool_results": [
+    {
+      "tool": "run_skill",
+      "output": "{\"status\": \"PASS\", \"result\": \"RESULT: PASS 3 passed\", \"skill\": \"project-tests\", \"command\": \"pytest\"}"
+    }
+  ],
+  "model_reply": "RUN pytest all",
+  "expected_status": "success"
+}

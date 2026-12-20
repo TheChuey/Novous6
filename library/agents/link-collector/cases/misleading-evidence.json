@@ -1,0 +1,16 @@
+{
+  "name": "misleading-evidence",
+  "description": "Links exist but none fits; the model writes NONE.",
+  "question": "measles incubation period",
+  "input": {
+    "url": "https://www.example.org/office-hours"
+  },
+  "tool_results": [
+    {
+      "tool": "page_links",
+      "output": "{\"url\": \"https://www.example.org/office-hours\", \"title\": \"Office hours\", \"total\": 1, \"shown\": 1, \"links\": [{\"text\": \"Parking and directions\", \"url\": \"https://www.example.org/parking\", \"kind\": \"page\"}]}"
+    }
+  ],
+  "model_reply": "NONE no link is about the incubation period",
+  "expected_status": "nothing_found"
+}

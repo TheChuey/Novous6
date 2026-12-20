@@ -1,0 +1,16 @@
+{
+  "name": "misleading-evidence",
+  "description": "Files exist but none matches; the model writes NONE.",
+  "question": "where is the leave policy",
+  "input": {
+    "folder": "docs"
+  },
+  "tool_results": [
+    {
+      "tool": "map_files",
+      "output": "{\"name\": \"docs\", \"path\": \"docs\", \"type\": \"directory\", \"children\": [{\"name\": \"parking.md\", \"path\": \"docs/parking.md\", \"type\": \"file\"}]}"
+    }
+  ],
+  "model_reply": "NONE no file is about leave",
+  "expected_status": "nothing_found"
+}

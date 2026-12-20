@@ -1,0 +1,16 @@
+{
+  "name": "tool-error",
+  "description": "The folder could not be mapped.",
+  "question": "where is the leave policy",
+  "input": {
+    "folder": "missing"
+  },
+  "tool_results": [
+    {
+      "tool": "map_files",
+      "output": "{\"error\": \"Directory not found: missing\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

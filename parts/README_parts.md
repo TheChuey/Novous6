@@ -16,8 +16,9 @@ number itself.
 
 | File | What it holds |
 | --- | --- |
-| `schemas_parts.py` | `PartDefinition` (the fields `agent.yaml` declares), `Contract`, `Limits`, `ReliabilityBar` |
-| `blocks.py` | the three shared blocks: `options`, `check_choices`, `assemble_from_picks` |
+| `schemas_parts.py` | `PartDefinition` (the fields `agent.yaml` declares), `Contract`, `Limits`, `Tolerance`, `ReliabilityBar` |
+| `blocks.py` | the shared blocks: `options`, `check_choices`, `assemble_from_picks` |
+| `modes.py` | per-mode checks and assemblers (`pick`, `label`, `list`, `write`, `command`) |
 | `logic_parts.py` | `load_part`, `run_part`, `PartTask`, `PartContext`, `PartResult`, `contracts`, `is_part` |
 | `interface_parts.py` | the public API (import from here) |
 
@@ -26,16 +27,18 @@ number itself.
 One part is one folder, `library/agents/<id>/`:
 
 ```
-agent.yaml   objective, model, limits, tools, skills, input/output contracts, options, output_line, exit, reliability_bar
-prepare.py   prepare(task, context) -> PreparedOptions          # build the numbered/lettered options
-assemble.py  assemble(options, accepted, context) -> deliverable # build the result from accepted picks
-check.py     check(accepted, context, options) -> list[str]      # optional extra checks (check_choices always runs)
-cases/       diagnostic cases with recorded tool results: normal, missing-input, tool-error, misleading-evidence
-README.md    one job, what it needs, what it returns, known limits
+agent.yaml       objective, mode, input/output contracts, options, output_line, exit, labels/min_items/
+                 max_items/anchor (by mode), tools, skills, limits, tolerance, reliability_bar
+prepare.py       prepare(task, context) -> PreparedOptions           # build the numbered/lettered options
+assemble.py      assemble(options, accepted, context) -> deliverable # optional; the mode default is used when absent
+check.py         check(accepted, context, options) -> list[str]      # optional extra checks (the mode check always runs)
+cases/           recorded diagnostic cases: normal, missing-input, tool-error / misleading-evidence, invalid-reply
+README_<id>.md   one job, what it needs, what it returns, the model's one choice, the cases
 ```
 
 `agent.yaml` is **not** a part unless it declares both `options` and `exit`. `prepare`/`assemble`/`check`
-are `"<module>:<func>"` references into the folder.
+are `"<module>:<func>"` references into the folder; `assemble` is optional (the mode default builds the
+deliverable when there is no `assemble.py`). The readme is named `README_<id>.md`, e.g. `README_page-reader.md`.
 
 ## run_part
 
@@ -54,8 +57,32 @@ result = run_part(part, task, context)   # PartResult(status, deliverable, accep
   give the same options (this closes lesson 36).
 
 `run_part` ends with a status in a closed set: `success`, `nothing_found` (the part's named exit — a gap,
-not a crash), or `error` (a check never passed, or prepare/assemble/the model turn raised). A correctable
-check failure costs one cheap retry (`limits.retries`), never a long correction loop.
+not a crash), or `error` (a check never passed, a limit was hit, or prepare/assemble/the model turn
+raised). The **small limits** are enforced here: `limits.max_tool_rounds` caps the tool calls a part may
+make (through `PartContext.tool`), `limits.timeout_s` is a per-task deadline checked between steps, and a
+correctable check failure costs one cheap retry (`limits.retries`), never a long correction loop.
+
+## Modes
+
+`run_part` dispatches on `agent.yaml`'s `mode`. Every mode has the named exit `NONE <why>` and returns the
+same result shape, so one runner drives every kind of agent:
+
+| Mode | Fixed line | Code check | Jobs |
+| --- | --- | --- | --- |
+| `pick` | `PICK <group> <letter>` / `SKIP` / `NONE` | the pick is a real prepared option | Find, Read |
+| `label` | `LABEL <name>` / `NONE` | the name is one of the allowed `labels` | Judge |
+| `list` | one item per line / `NONE` | count in `[min_items, max_items]`; each keeps the `anchor` if set | Query/Question writers |
+| `write` | prose / `NONE` | `new_facts` empty — no invented link or number | Note/Section writers |
+| `command` | `RUN <command> <choice>` / `NONE` | a listed command ran and returned `RESULT: PASS` | Build |
+
+## Checks: strict evidence, tunable layout
+
+Each mode check has two layers. The **evidence layer** is strict and always on — it stops the model
+inventing a quote, URL, number, label or fact, and has no loosening knob. The **layout layer** is tunable
+per agent through `agent.yaml`'s `tolerance` (case, whitespace, line prefixes, `label_aliases`, a bounded
+`fuzzy_quote`), so a correct answer in unusual wording is accepted rather than falsely rejected. The knobs
+are capped in code, so widening layout can never switch off the evidence layer. When a case is a *false
+reject*, widen a `tolerance` knob or give better options — never lengthen the prompt.
 
 ## Fixed lines
 

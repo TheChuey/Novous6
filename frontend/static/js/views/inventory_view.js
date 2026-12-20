@@ -16,10 +16,17 @@ import { openToolDialog } from '../tool_dialog.js';
 import { groupTools, toolCategory } from '../tool_categories.js';
 import { microColor } from '../micro/micro_colors.js';
 import { openMicroMaker } from '../micro/micro_maker.js';
-import { openFileView, openMicroToolCode, openSkillCode } from '../micro/code_view.js';
+import { openCodeView, openFileView, openMicroToolCode, openSkillCode } from '../micro/code_view.js';
+import { NOVOUS_STEPS } from '../squads/pipeline_model.js';
 import {
   addLibrarySource, folderGroups, folderSummary, loadLibrarySources, removeLibrarySource, sourceLabel, sourceSummary,
 } from '../library_sources.js';
+
+// What each Novous step does to the work, for the kind badge in the Steps section.
+const STEP_KINDS = {
+  questionnaire: 'input', 'rag-retriever': 'input', 'save-file': 'output',
+  'build-references': 'rewrite', 'check-citations': 'check', 'build-topic-plan': 'rewrite',
+};
 
 const LIBRARIES = {
   library: { title: 'Agent library', noun: 'agent', ext: '.md' },
@@ -30,7 +37,9 @@ const SECTIONS = [
   ['toollib', 'Tool library'],
   ['library', 'Agents'],
   ['subagent', 'Sub-agents'],
+  ['parts', 'Parts'],
   ['micro', 'Micro agents'],
+  ['steps', 'Steps'],
   ['skills', 'Skills for agents'],
   ['sources', 'Sources'],
 ];
@@ -75,12 +84,13 @@ export function renderInventoryView(container, payload = null) {
   }
 
   async function load() {
-    const [catalog, library, sources, micro, skills] = await Promise.all([
+    const [catalog, library, sources, micro, skills, parts] = await Promise.all([
       Api.getTools(),
       Api.getToolLibrary(),
       loadLibrarySources(),
       Api.getMicroInventory().catch(error => ({ micro_agents: [], micro_tools: [], error: error.message })),
       Api.listSkills().catch(error => ({ sections: [], error: error.message })),
+      Api.getParts().catch(error => ({ parts: [], error: error.message })),
     ]);
     data = {
       tools: catalog.tools || [],
@@ -93,6 +103,9 @@ export function renderInventoryView(container, payload = null) {
       configs: sources.configs,
       micro,
       skills,
+      parts: parts.parts || [],
+      partsError: parts.error || '',
+      steps: NOVOUS_STEPS,
       skillTests: data?.skillTests || {},  // { skill id: test result }, kept across reloads
     };
     render();
@@ -143,17 +156,19 @@ export function renderInventoryView(container, payload = null) {
       toollib: data.libraryTools.size,
       library: data.library.count,
       subagent: data.subagent.count,
+      parts: data.parts.length,
       micro: data.micro.micro_agents.length,
+      steps: Object.keys(data.steps).length,
       skills: (data.skills.sections || []).reduce((total, section) => total + section.skills.length, 0),
       sources: data.sources.filter(source => !source.builtin).length,
     };
     stats.innerHTML = [
       [data.tools.length, 'tools'],
-      [data.tools.filter(tool => data.libraryTools.has(tool.name)).length, 'in tool library'],
       [data.library.count, 'agents'],
       [data.subagent.count, 'sub-agents'],
+      [data.parts.length, 'parts'],
       [data.micro.micro_agents.length, 'micro agents'],
-      [counts.sources, 'extra paths'],
+      [counts.steps, 'steps'],
       [newCount, 'new since last sync'],
     ].map(([value, label]) => `<div class="inv-stat"><strong>${value}</strong><span>${label}</span></div>`).join('');
     for (const [id, count] of Object.entries(counts)) {
@@ -164,6 +179,8 @@ export function renderInventoryView(container, payload = null) {
     else if (view.section === 'toollib') body.innerHTML = renderToolLibrary();
     else if (view.section === 'sources') body.innerHTML = renderSources();
     else if (view.section === 'micro') body.innerHTML = renderMicro();
+    else if (view.section === 'parts') body.innerHTML = renderParts();
+    else if (view.section === 'steps') body.innerHTML = renderSteps();
     else if (view.section === 'skills') body.innerHTML = renderSkills();
     else body.innerHTML = renderDefinitions(view.section);
   }
@@ -324,6 +341,82 @@ export function renderInventoryView(container, payload = null) {
         <p class="text-muted small">One job each, with up to 5 tools of their own; Python checks every answer. Attach them to a sub-agent
           (or in pairs to the Lead) in Squad Developer. Definitions are YAML files in <code>library/micro_agents/</code>.</p>
         <div class="sq-tool-catalog">${agentRows || '<p class="text-muted small">No micro agents match.</p>'}</div>
+      </section>`;
+  }
+
+  /** Parts (Novous7 one-job agents in library/agents/): the model makes one constrained choice, code does
+   * the rest. Lists each with its mode, contracts, tools and reliability bar; Diagnose opens the Parts tab
+   * of Agent Diagnostics with it preselected. */
+  function renderParts() {
+    const MODE_JOB = {
+      pick: 'Find & read', label: 'Judge', list: 'Write queries', write: 'Write prose', command: 'Build',
+    };
+    const parts = data.parts.filter(part => matches(part.id, part.name, part.description, part.mode, part.tools));
+    const contract = c => esc((c && c.kind) || '—');
+    const rows = parts.map(part => {
+      const bar = part.reliability_bar || {};
+      return `
+      <div class="sq-tool-item inv-part" data-part-id="${esc(part.id)}">
+        <div>
+          <strong>${esc(part.name || part.id)}</strong> <code class="small">${esc(part.id)}</code>
+          <span class="badge badge-accent" title="What this part does">${esc(MODE_JOB[part.mode] || part.mode || 'part')}</span>
+          ${part.version ? `<span class="badge">v${esc(part.version)}</span>` : ''}
+          <p class="small">${esc(part.description || 'No description.')}</p>
+          <p class="small text-muted">Takes <code>${contract(part.input_contract)}</code> →
+            returns <code>${contract(part.output_contract)}</code> · Model: ${esc(part.model || 'default')} ·
+            Reliability bar: ${Math.round((bar.pass_rate ?? 1) * 100)}% of ${bar.repeats ?? '—'} ·
+            ${(part.cases || []).length} recorded case${(part.cases || []).length === 1 ? '' : 's'}</p>
+          <div class="inv-chips">${(part.tools || []).length
+            ? part.tools.map(tool => `<span class="inv-chip">${esc(tool)}</span>`).join('')
+            : '<span class="small text-muted">No tools: it decides from the input alone.</span>'}</div>
+          <div class="toolbar-row inv-tool-actions">
+            <button type="button" class="btn btn-sm" data-act="diagnose-part" data-part-id="${esc(part.id)}"
+              title="Run its recorded cases or try it live in Agent Diagnostics">Diagnose &amp; test</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    return `
+      ${data.partsError ? `<div class="sq-msg sq-msg-warn">Parts could not be loaded: ${esc(data.partsError)}</div>` : ''}
+      <section class="card">
+        <div class="card-head"><h3>Parts <span class="text-muted small">(${parts.length})</span></h3></div>
+        <p class="text-muted small">One-job agents in <code>library/agents/&lt;id&gt;/</code>. Code prepares a few options,
+          the model makes <strong>one</strong> constrained choice, and code checks and assembles the result — so a part
+          cannot hallucinate its way past its contract. Each takes a typed input and returns a typed output; add one to a
+          squad from the <strong>+ Part</strong> menu in Squad Developer, or <strong>Diagnose &amp; test</strong> it here.
+          See <code>library/agents/PARTS_FIELD_GUIDE.md</code>.</p>
+        <div class="sq-tool-catalog">${rows || '<p class="text-muted small">No parts match.</p>'}</div>
+      </section>`;
+  }
+
+  /** Novous steps: deterministic Python stages Novous runs itself, with no model. Listed read-only with
+   * their role and a View Python code button (steps are code, so there is nothing to "test" like an agent). */
+  function renderSteps() {
+    const KIND_LABEL = { input: 'runs before the agent', check: 'checks the result', rewrite: 'rewrites the result', output: 'finishes the run' };
+    const entries = Object.entries(data.steps).filter(([id, step]) => matches(id, step.name, step.role));
+    const rows = entries.map(([id, step]) => {
+      const kind = STEP_KINDS[id] || 'step';
+      return `
+      <div class="sq-tool-item inv-step" data-step-id="${esc(id)}">
+        <div>
+          <strong>${esc(step.name)}</strong> <code class="small">${esc(id)}</code>
+          <span class="badge" title="${esc(KIND_LABEL[kind] || '')}">${esc(kind)}</span>
+          <p class="small">${esc(step.role)}</p>
+          <div class="toolbar-row inv-tool-actions">
+            <button type="button" class="btn btn-sm" data-act="step-code" data-step-id="${esc(id)}" data-step-name="${esc(step.name)}">View Python code</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    return `
+      <section class="card">
+        <div class="card-head"><h3>Novous steps <span class="text-muted small">(${entries.length})</span></h3></div>
+        <p class="text-muted small">Fixed Python stages Novous runs itself in a Lead squad — <strong>no model</strong>, so they are
+          deterministic and never hallucinate. An <em>input</em> step runs before the agent (it builds what the agent reads); a
+          <em>check</em>, <em>rewrite</em> or <em>output</em> step runs after (it verifies, rewrites or saves the agent's result, and a
+          failed check sends the agent back). Add one to a squad from the <strong>+ Novous step</strong> menu in Squad Developer.
+          See <code>novous_steps/STEPS_FIELD_GUIDE.md</code>.</p>
+        <div class="sq-tool-catalog">${rows || '<p class="text-muted small">No steps match.</p>'}</div>
       </section>`;
   }
 
@@ -628,6 +721,16 @@ export function renderInventoryView(container, payload = null) {
     const act = button.dataset.act;
     if (act === 'micro-code') { openMicroToolCode(container, button.dataset.toolName); return; }
     if (act === 'skill-code') { openSkillCode(container, button.dataset.skillId, button.dataset.skillName); return; }
+    if (act === 'step-code') {
+      const id = button.dataset.stepId;
+      openCodeView(container, `Python code: ${button.dataset.stepName || id}`, () => Api.getNovousStepCode(id));
+      return;
+    }
+    if (act === 'diagnose-part') {
+      try { sessionStorage.setItem('novous.parts.diagnose', button.dataset.partId); } catch { /* storage unavailable */ }
+      window.location.assign('/agent-diagnostics');
+      return;
+    }
     if (act === 'skill-test') { testSkill(button.dataset.skillId); return; }
     if (act === 'micro-edit' || act === 'micro-test' || act === 'micro-new') {
       openMicroMaker(container, { microId: button.dataset.microId || '', onSaved: () => load().catch(() => {}) });

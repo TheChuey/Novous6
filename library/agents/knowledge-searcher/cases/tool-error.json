@@ -1,0 +1,17 @@
+{
+  "name": "tool-error",
+  "description": "The branch search failed.",
+  "question": "annual leave accrual",
+  "input": {
+    "query": "annual leave accrual",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "search_knowledge_branch",
+      "output": "{\"results\": [], \"error\": \"branch not found\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "nothing_found"
+}

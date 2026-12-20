@@ -1,0 +1,16 @@
+{
+  "name": "misleading-evidence",
+  "description": "Passages exist but none answers; the model writes NONE.",
+  "question": "incubation period",
+  "input": {
+    "pdf_url": "https://example.org/menu.pdf"
+  },
+  "tool_results": [
+    {
+      "tool": "find_in_pdf",
+      "output": "{\"url\": \"https://example.org/menu.pdf\", \"title\": \"Menu\", \"pages\": 1, \"terms\": [\"incubation\", \"period\"], \"found\": [{\"page\": 1, \"at\": 0, \"text\": \"The cafe serves lunch from noon.\", \"matched\": []}]}"
+    }
+  ],
+  "model_reply": "NONE no passage is about the incubation period",
+  "expected_status": "nothing_found"
+}

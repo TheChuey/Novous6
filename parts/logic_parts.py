@@ -18,6 +18,7 @@ A part is a self-contained folder, ``library/agents/<id>/``:
 from __future__ import annotations
 
 import importlib.util
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -25,7 +26,8 @@ from typing import Any, Callable
 import yaml
 
 from . import blocks
-from .blocks import PreparedOptions, check_choices
+from .blocks import ChoiceResult, PreparedOptions
+from .modes import MODE_ASSEMBLE, MODE_CHECK
 from .schemas_parts import Contract, PartDefinition
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,10 @@ AGENTS_ROOT = REPO_ROOT / "library" / "agents"
 
 class PartError(ValueError):
     """A part folder is missing, malformed, or not a part (no options/exit)."""
+
+
+class PartBudgetError(RuntimeError):
+    """A part exceeded its small limits (tool-call budget or per-task timeout)."""
 
 
 @dataclass
@@ -58,8 +64,17 @@ class PartContext:
     tool_results: list[dict[str, Any]] = field(default_factory=list)
     model: str = ""
     extras: dict[str, Any] = field(default_factory=dict)
+    # Small-limits budget, set by run_part from the part's Limits (0 / 0.0 means "no cap", for ad-hoc use).
+    max_tool_rounds: int = 0
+    deadline: float = 0.0
+    _tool_calls: int = field(default=0, init=False, repr=False)
 
     def tool(self, name: str, **args: Any) -> str:
+        if self.deadline and time.monotonic() > self.deadline:
+            raise PartBudgetError("the task timed out before this tool call")
+        if self.max_tool_rounds and self._tool_calls >= self.max_tool_rounds:
+            raise PartBudgetError(f"the tool-call budget of {self.max_tool_rounds} was exhausted")
+        self._tool_calls += 1
         output = self.run_tool(name, args) if self.run_tool else ""
         self.tool_results.append({"tool": name, "args": args, "output": output})
         return output
@@ -93,7 +108,7 @@ class LoadedPart:
     definition: PartDefinition
     folder: Path
     prepare: Callable[[PartTask, PartContext], PreparedOptions]
-    assemble: Callable[[PreparedOptions, list[dict[str, Any]], PartContext], Any]
+    assemble: Callable[[PreparedOptions, list[dict[str, Any]], PartContext], Any] | None
     check: Callable[[list[dict[str, Any]], PartContext, PreparedOptions], list[str]] | None
 
     @property
@@ -162,11 +177,16 @@ def read_definition(part_id: str) -> PartDefinition:
 
 
 def load_part(part_id: str) -> LoadedPart:
-    """Read a part's ``agent.yaml`` and import its prepare/assemble/check code."""
+    """Read a part's ``agent.yaml`` and import its prepare/assemble/check code.
+
+    ``prepare`` is required. ``assemble`` is optional: when the named module file is absent, the part uses
+    the mode default (``modes.MODE_ASSEMBLE[mode]``). ``check`` is an optional *extra* check; the mode
+    check always runs in ``run_part``."""
     definition = read_definition(part_id)
     folder = part_folder(part_id)
     prepare = _import_callable(folder, definition.prepare, part_id)
-    assemble = _import_callable(folder, definition.assemble, part_id)
+    assemble_module = folder / f"{definition.assemble.partition(':')[0]}.py"
+    assemble = _import_callable(folder, definition.assemble, part_id) if assemble_module.is_file() else None
     check = _import_callable(folder, definition.check, part_id) if definition.check else None
     return LoadedPart(definition=definition, folder=folder, prepare=prepare, assemble=assemble, check=check)
 
@@ -180,13 +200,20 @@ def contracts(part_id: str) -> tuple[Contract, Contract]:
 def build_prompt(part: LoadedPart, task: PartTask, opts: PreparedOptions, correction: str = "") -> tuple[str, str]:
     """The system and user messages for one model turn. The model only picks; code did and will do the rest."""
     d = part.definition
+    if d.mode == "write":
+        ground = ("Use only the facts, links and numbers in the material above; add nothing of your own.")
+    elif d.mode == "list":
+        ground = (f"Write between {d.min_items} and {d.max_items} items, one on each line, and nothing "
+                  f"else — no numbering, no preamble.")
+    else:
+        ground = "Never write a quote, URL, title or number yourself; code builds the result from your choices."
     system = (
         f"{d.objective.strip()}\n\n"
-        f"You choose only from the options below. Reply with these lines and nothing else:\n"
+        f"Reply with these lines and nothing else:\n"
         f"  {d.output_line.strip()}\n"
         f"  {d.exit.strip()}\n"
-        f"Options you may cite: {d.options.strip()}\n"
-        f"Never write a quote, URL, title or number yourself; code builds the result from your picks."
+        f"What you may use: {d.options.strip()}\n"
+        f"{ground}"
     )
     body = [f"Question: {task.question.strip()}"]
     if task.input:
@@ -199,10 +226,24 @@ def build_prompt(part: LoadedPart, task: PartTask, opts: PreparedOptions, correc
 
 
 def run_part(part: LoadedPart, task: PartTask, context: PartContext) -> PartResult:
-    """Run one part over one task: prepare options, let the model pick, check, assemble. Never raises for a
-    task-level problem; a crash in prepare/assemble becomes an ``error`` result."""
+    """Run one part over one task: prepare options, let the model answer in its mode's fixed line, check,
+    assemble. Never raises for a task-level problem; a crash in prepare/assemble, an exhausted tool budget
+    or a timeout becomes an ``error`` result.
+
+    The limits are enforced here (Novus7 "small limits"): ``limits.max_tool_rounds`` caps the tool calls a
+    part may make (through ``PartContext.tool``) and ``limits.timeout_s`` is a per-task deadline checked
+    between steps. ``limits.retries`` is one cheap retry on a correctable check failure.
+    """
+    limits = part.definition.limits
+    mode = part.definition.mode
+    mode_check = MODE_CHECK.get(mode, MODE_CHECK["pick"])
+    context.max_tool_rounds = limits.max_tool_rounds
+    context.deadline = time.monotonic() + max(1, limits.timeout_s)
+
     try:
         opts = part.prepare(task, context)
+    except PartBudgetError as exc:
+        return PartResult(part.id, "error", problems=[f"limit reached: {exc}"])
     except Exception as exc:
         return PartResult(part.id, "error", problems=[f"prepare failed: {type(exc).__name__}: {exc}"])
     if opts is None:
@@ -213,19 +254,28 @@ def run_part(part: LoadedPart, task: PartTask, context: PartContext) -> PartResu
                           problems=["No options were prepared for this input."])
 
     correction = ""
-    result = check_choices("", opts)
+    result = ChoiceResult()
     raw = ""
-    tries = part.definition.limits.retries + 1
+    tries = limits.retries + 1
     used = 0
     for attempt in range(tries):
         used = attempt
+        if time.monotonic() > context.deadline:
+            return PartResult(part.id, "error", raw=raw, retries_used=attempt,
+                              problems=[f"the task timed out after {limits.timeout_s}s"])
         system, user = build_prompt(part, task, opts, correction)
         try:
             raw = str(context.ask(system, user) or "")
         except Exception as exc:
             return PartResult(part.id, "error", raw=raw, retries_used=attempt,
                               problems=[f"model turn failed: {type(exc).__name__}: {exc}"])
-        result = check_choices(raw, opts)
+        if time.monotonic() > context.deadline:
+            return PartResult(part.id, "error", raw=raw, retries_used=attempt,
+                              problems=[f"the task timed out after {limits.timeout_s}s"])
+        try:
+            result = mode_check(raw, opts, part.definition, context)
+        except PartBudgetError as exc:
+            return PartResult(part.id, "error", raw=raw, retries_used=attempt, problems=[f"limit reached: {exc}"])
         extra = _safe_check(part, result.accepted, context, opts)
         problems = list(result.problems) + extra
         if not problems:
@@ -258,8 +308,9 @@ def _safe_check(part: LoadedPart, accepted: list[dict[str, Any]], context: PartC
 
 def _safe_assemble(part: LoadedPart, opts: PreparedOptions, accepted: list[dict[str, Any]],
                    context: PartContext) -> Any:
+    assemble = part.assemble or MODE_ASSEMBLE.get(part.definition.mode, MODE_ASSEMBLE["pick"])
     try:
-        return part.assemble(opts, accepted, context)
+        return assemble(opts, accepted, context)
     except Exception as exc:
         return {"error": f"assemble failed: {type(exc).__name__}: {exc}"}
 

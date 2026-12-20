@@ -4,5 +4,6 @@
   "question": "",
   "input": {},
   "tool_results": [],
-  "expected_status": "nothing_found"
+  "expected_status": "nothing_found",
+  "model_reply": "NONE not applicable here"
 }

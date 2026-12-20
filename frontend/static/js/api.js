@@ -465,6 +465,11 @@ export const Api = {
   async getNovousStepCode(stepId) {
     return get(`/api/novous-steps/${encodeURIComponent(stepId)}/code`);
   },
+  // The Novous7 parts (library/agents/): { parts: [{ id, name, description, version, mode, model,
+  //   input_contract, output_contract, reliability_bar, tools, cases }] }.
+  async getParts() {
+    return get('/api/agent-diagnostics/parts');
+  },
   // --- Skills (squad_skills component): library/skills/<name>.md + scripts-skills/<section>/<name>/ ---
   // { sections: [{ id, name, description, skills: [{ id, name, section, roles, description, ok, problems,
   //   file, folder, commands }] }], root, toc }   toc: TOC.md, the table of contents

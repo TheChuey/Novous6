@@ -348,6 +348,29 @@ export function addNovousStep(draft, id) {
   return step;
 }
 
+/**
+ * Add an existing part (a one-job agent in library/agents/) as a member, not connected yet, and return
+ * it. Unlike a Novous step it is a real agent Novous runs with its model, so it is not `programmatic`;
+ * `exists`/`inFolder` are display hints the server re-derives on reload (it owns which agents have files).
+ * `meta` is the part's listing: { name, description, tools }. Throws when the squad already has it.
+ */
+export function addPart(draft, id, meta = {}) {
+  if (!id) throw new Error('No part chosen.');
+  if (allIds(draft).includes(id)) throw new Error(`The squad already has the ${meta.name || id} part.`);
+  const part = {
+    ...newAgent(id, meta.name || id),
+    description: meta.description || '',
+    tools: [...(meta.tools || [])],
+    exists: true,
+    inFolder: true,
+  };
+  draft.members.push(part);
+  draft.removed = (draft.removed || []).filter(removed => removed !== id);
+  const row = draft.members.length;
+  draft.layout[id] = { x: Math.min(CANVAS.width - 100, 160 + (row % 4) * 170), y: CANVAS.height - 70 };
+  return part;
+}
+
 /** Give a squad whose Lead was deleted a new, empty Lead. */
 export function addLead(draft) {
   if (draft.lead) return draft.lead;

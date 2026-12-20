@@ -1,0 +1,24 @@
+id: command-runner
+name: Command Runner
+description: Choose and run one of a skill's offered commands, and report whether it passed.
+version: 1
+kind: agent
+mode: command
+objective: |
+  Code has listed the commands one skill offers. Choose the command that fits the task and run it with
+  the RUN line. Code runs it and keeps the result only if it passed. Use the NONE line if no command fits.
+input_contract:
+  kind: text
+  description: One task and one skill's commands.
+output_contract:
+  kind: label
+  description: The command that ran and its PASS result.
+options: one of the listed commands
+output_line: "RUN <command> <choice>"
+exit: "NONE <why>   when no command fits"
+tools:
+  - run_skill
+skills:
+  - project-tests
+limits: {model: "", max_tool_rounds: 4, retries: 1, timeout_s: 600}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

@@ -1,0 +1,17 @@
+{
+  "name": "misleading-evidence",
+  "description": "Hits exist but none is on-topic; the model writes NONE.",
+  "question": "annual leave accrual",
+  "input": {
+    "query": "annual leave accrual",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "search_knowledge_branch",
+      "output": "{\"results\": [{\"document_path\": \"hr/parking.md\", \"content\": \"Parking permits are issued at reception.\", \"score\": 0.2}]}"
+    }
+  ],
+  "model_reply": "NONE no hit is about leave accrual",
+  "expected_status": "nothing_found"
+}

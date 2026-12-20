@@ -1,0 +1,17 @@
+{
+  "name": "normal",
+  "description": "On-topic hits returned; the model picks one (success).",
+  "question": "annual leave accrual",
+  "input": {
+    "query": "annual leave accrual",
+    "branch": "hr"
+  },
+  "tool_results": [
+    {
+      "tool": "search_knowledge_branch",
+      "output": "{\"results\": [{\"document_path\": \"hr/leave-policy.md\", \"content\": \"Employees accrue leave each month of service.\", \"score\": 0.91}, {\"document_path\": \"hr/holidays.md\", \"content\": \"Public holidays are listed by region.\", \"score\": 0.4}]}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}

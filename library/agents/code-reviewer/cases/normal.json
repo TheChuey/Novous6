@@ -1,0 +1,16 @@
+{
+  "name": "normal",
+  "description": "A clean file; the model labels CLEAN.",
+  "question": "review this file",
+  "input": {
+    "file_path": "src/clean.py"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"path\": \"src/clean.py\", \"content\": \"def add(a, b):\\n    return a + b\\n\"}"
+    }
+  ],
+  "model_reply": "LABEL CLEAN",
+  "expected_status": "success"
+}

@@ -14,6 +14,7 @@ app_documentation/*
 !app_documentation/RESEARCH_SQUAD_REDESIGN_PLAN.md
 !app_documentation/RESEARCH_SQUAD_DISCOVERY_REDESIGN_PREP.md
 !app_documentation/AGENT_DIAGNOSTICS_STABILITY_CONTROL_PLAN.md
+!app_documentation/NOVOUS7_AGENT_PARTS_AND_MATRIX.md
 code_sandbox/data/saved_suites/results/
 test_agents/
 test_reports/

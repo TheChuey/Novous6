@@ -1,0 +1,16 @@
+{
+  "name": "normal",
+  "description": "A file with an answering passage (success).",
+  "question": "default timeout",
+  "input": {
+    "file_path": "config/settings.txt"
+  },
+  "tool_results": [
+    {
+      "tool": "read_file",
+      "output": "{\"path\": \"config/settings.txt\", \"content\": \"The default timeout is thirty seconds.\\\\n\\\\nRetries are disabled by default.\"}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}

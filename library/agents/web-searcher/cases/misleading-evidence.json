@@ -4,7 +4,8 @@
   "question": "measles incubation period",
   "input": {"query": "measles incubation period"},
   "tool_results": [
-    {"tool": "internet_Search_URL_finder", "output": "{\"phrase\": \"measles incubation period\", \"results\": [{\"title\": \"Buy measles-themed t-shirts online\", \"url\": \"https://shop.example/measles-tshirt\", \"source\": \"shop.example\"}, {\"title\": \"Measles the band - tour dates\", \"url\": \"https://music.example/measles\", \"source\": \"music.example\"}], \"result_source\": \"web\"}"
-  ]
-  ,"expected_status": "nothing_found"
+    {"tool": "internet_Search_URL_finder", "output": "{\"phrase\": \"measles incubation period\", \"results\": [{\"title\": \"Buy measles-themed t-shirts online\", \"url\": \"https://shop.example/measles-tshirt\", \"source\": \"shop.example\"}, {\"title\": \"Measles the band - tour dates\", \"url\": \"https://music.example/measles\", \"source\": \"music.example\"}], \"result_source\": \"web\"}"}
+  ],
+  "model_reply": "NONE none of the results is about the incubation period",
+  "expected_status": "nothing_found"
 }

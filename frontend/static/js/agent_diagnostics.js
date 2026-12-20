@@ -541,6 +541,9 @@ async function init() {
       definition.value = draft ? 'draft' : 'saved';
       await loadAgents(handoff.agent_id);
       await loadDescription();
+      // The Parts panel owns the sub-tabs and shows first; a sub-agent/micro/agent handoff fills the
+      // legacy "Simulated testing" form, so switch to its tab or the user lands on the empty Parts view.
+      document.querySelector('.diag-subtab[data-view="legacy"]')?.click();
       message(draft ? 'Testing the unsaved draft snapshot; the squad was not saved.' : 'Testing the saved definition.');
     } else { await loadAgents(); await loadDescription(); }
   } catch (error) { message(`Could not load diagnostics: ${error.message}`, true); }

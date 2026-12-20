@@ -121,6 +121,15 @@ handoff folder.
 - Its consolidation also gets the expected output.
 - A squad run on its own has none of this.
 
+## Contracts (Novous7 parts)
+
+When a squad is built from Novous7 **parts**, the Manager also carries each squad's typed contract: its
+first part's `input_contract` and its last part's `output_contract`. On a Manager edge from one squad to
+the next, code refuses the handoff when the producer squad's output contract does not satisfy the consumer
+squad's input — the same `parts.contracts(id)` check the Lead applies between adjacent members, one level
+up. The brief that passes to the next squad carries the `produced_contract` so the edge is typed, not just
+text. See [app_documentation/NOVOUS7_AGENT_PARTS_AND_MATRIX.md](../app_documentation/NOVOUS7_AGENT_PARTS_AND_MATRIX.md).
+
 ## Handoff
 
 The first real two-squad run showed that text alone does not connect squads (see

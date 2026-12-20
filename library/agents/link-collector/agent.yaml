@@ -1,0 +1,23 @@
+id: link-collector
+name: Link Collector
+description: List the links on one web page and choose which fit the question.
+version: 1
+kind: agent
+mode: pick
+objective: |
+  Code has listed the links on one web page, each as its own numbered group. Choose the links whose
+  text shows they fit the question. If none do, say so with the NONE line.
+input_contract:
+  kind: url
+  description: One web page URL and one question.
+output_contract:
+  kind: url
+  description: The chosen links, each with its URL and text.
+options: the numbered links (one lettered line each, letter a)
+output_line: "PICK <n> a   (one line per fitting link)   or   SKIP <n> <why>"
+exit: "NONE <why>   when no link on the page fits"
+tools:
+  - page_links
+skills: []
+limits: {model: "", max_tool_rounds: 2, retries: 1, timeout_s: 300}
+reliability_bar: {repeats: 5, pass_rate: 1.0, require_expected_status: true}

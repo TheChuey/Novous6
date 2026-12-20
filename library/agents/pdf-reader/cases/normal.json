@@ -1,0 +1,16 @@
+{
+  "name": "normal",
+  "description": "A PDF with an answering passage (success).",
+  "question": "incubation period",
+  "input": {
+    "pdf_url": "https://example.org/measles.pdf"
+  },
+  "tool_results": [
+    {
+      "tool": "find_in_pdf",
+      "output": "{\"url\": \"https://example.org/measles.pdf\", \"title\": \"Measles factsheet\", \"pages\": 4, \"terms\": [\"incubation\", \"period\"], \"found\": [{\"page\": 2, \"at\": 100, \"text\": \"The incubation period of measles is about ten to fourteen days.\", \"matched\": [\"incubation\", \"period\"]}]}"
+    }
+  ],
+  "model_reply": "PICK 1 a",
+  "expected_status": "success"
+}
