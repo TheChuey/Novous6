@@ -201,6 +201,19 @@ export function checkManager(draft, squads = {}) {
       }
     }
   }
+  // Novus7: a squad's output contract must satisfy the next squad's input contract on each edge
+  // (only when both squads have part-derived contracts). Mirrors the server's check.
+  for (const [from, to] of draft.edges) {
+    const producer = squads[from];
+    const consumer = squads[to];
+    if (!producer || !consumer) continue;
+    const out = producer.output_contract || '';
+    const inK = consumer.input_contract || '';
+    if (out && inK && out !== inK && inK !== 'any') {
+      errors.push(`Contract mismatch on ${from} -> ${to}: ${from} produces '${out}', but ${to} needs '${inK}'. `
+        + 'Reorder the graph or insert a squad that converts between them.');
+    }
+  }
   return errors;
 }
 

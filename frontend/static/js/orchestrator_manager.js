@@ -54,6 +54,15 @@ function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+// Novus7: a squad built from parts carries an input -> output contract, derived from its first and last
+// part members. Shown so an incompatible handoff is visible before a run.
+function contractLine(squad) {
+  const inK = squad.input_contract || '';
+  const outK = squad.output_contract || '';
+  if (!inK && !outK) return '';
+  return `<span class="small om-contract">contract: ${esc(inK || '—')} → ${esc(outK || '—')}</span>`;
+}
+
 export function renderOrchestratorManager(container, payload = null) {
   mounted?.dispose();
   container.innerHTML = `
@@ -212,6 +221,7 @@ export function renderOrchestratorManager(container, payload = null) {
           ${healthBadge(squad.health)}
         </div>
         <span class="small text-muted">Lead: ${esc(squad.lead_name || 'none')} · ${plural(members, 'member')}</span>
+        ${contractLine(squad)}
         ${squad.runnable ? '' : `<span class="small text-danger">${esc(squad.problem)}</span>`}
         <div class="om-squad-actions">
           ${inGraph ? '<span class="badge badge-success">✓ In the graph</span>'
@@ -314,6 +324,7 @@ export function renderOrchestratorManager(container, payload = null) {
         <p class="small">${esc(squad.objective || squad.description || 'No objective.')}</p>
         <p class="small text-muted">Lead: <strong>${esc(squad.lead_name || 'none')}</strong> · members:
           ${esc(squad.members.join(', ') || 'none')}</p>
+        <p class="small">${contractLine(squad) || '<span class="text-muted">contract: not built from parts</span>'}</p>
         ${squad.runnable ? '' : `<p class="small text-danger">Cannot run: ${esc(squad.problem)}</p>`}
         <div class="sq-canvas-host om-preview" data-role="preview"><p class="small text-muted">Loading the squad…</p></div>`}
       ${inGraph ? `

@@ -15,3 +15,26 @@
 .diag-status { min-height: 1.5em; }
 @media (max-width: 850px) { .diag-grid { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .diag-form { grid-template-columns: 1fr; } }
+
+/* --- Novus7 parts panel ----------------------------------------------------------------- */
+.parts-panel { padding: 16px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.parts-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.parts-header h2 { margin: 0; font-size: 1.05rem; }
+.parts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.parts-card { border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px; background: rgba(255,255,255,0.03); }
+.parts-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.parts-id { font-size: 0.78rem; opacity: 0.75; }
+.parts-contract { margin-left: auto; font-size: 0.8rem; padding: 2px 8px; border-radius: 999px; background: rgba(120,160,255,0.18); }
+.parts-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.8rem; margin: 8px 0; opacity: 0.85; }
+.parts-muted { opacity: 0.7; font-size: 0.82rem; }
+.parts-actions { margin: 6px 0; }
+.parts-result { margin-top: 6px; font-size: 0.85rem; }
+.parts-result-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.parts-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+.parts-ok, .parts-badge.parts-ok { background: rgba(80,200,120,0.22); color: #9af0bd; }
+.parts-fail, .parts-badge.parts-fail { background: rgba(240,100,100,0.20); color: #ffb3b3; }
+.parts-cases { list-style: none; padding-left: 0; margin: 4px 0 0; }
+.parts-case { padding: 2px 0; }
+.parts-case.parts-pass strong { color: #9af0bd; }
+.parts-case.parts-fail strong { color: #ffb3b3; }
+.parts-case.parts-unassessed strong { color: #e0c070; }

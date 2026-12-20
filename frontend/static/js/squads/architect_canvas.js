@@ -16,9 +16,13 @@ function clip(text, max) {
 
 function nodeSvg(node, x, y, { role, selected }) {
   const tools = node.tools?.length || 0;
+  // Novus7: a part member shows its input -> output contract instead of the tool count.
+  const contract = node.part
+    ? `part · ${(node.input_contract?.kind) || '—'} → ${(node.output_contract?.kind) || '—'}`
+    : null;
   const subtitle = role === 'lead'
     ? `lead · ${tools} tool${tools === 1 ? '' : 's'}`
-    : `${node.kind === 'subagent' ? 'sub-agent' : 'agent'} · ${tools} tool${tools === 1 ? '' : 's'}`;
+    : contract || `${node.kind === 'subagent' ? 'sub-agent' : 'agent'} · ${tools} tool${tools === 1 ? '' : 's'}`;
   return `
     <g class="sq-node sq-node-${role === 'lead' ? 'lead' : node.kind}${selected ? ' is-selected' : ''}"
        data-node-id="${esc(node.id)}" tabindex="0" role="button" aria-label="${esc(node.name || node.id)} (${esc(subtitle)})">

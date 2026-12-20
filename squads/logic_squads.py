@@ -247,6 +247,18 @@ class SquadArchitect:
             if unknown:
                 errors.append(f"{node_spec.agent_id}: unknown tools {', '.join(unknown)}")
 
+        # Novus7: adjacent part members must agree on their contract. Checked in the members' order (the
+        # common linear pipeline); a part's output must satisfy the next part's input.
+        for before, after in zip(member_ids, member_ids[1:]):
+            producer, consumer = members.get(before), members.get(after)
+            if not producer or not consumer or not producer.get("part") or not consumer.get("part"):
+                continue
+            out_kind = str((producer.get("output_contract") or {}).get("kind") or "")
+            in_kind = str((consumer.get("input_contract") or {}).get("kind") or "")
+            if out_kind and in_kind and out_kind != in_kind and in_kind != "any":
+                errors.append(
+                    f"Contract mismatch: {before} produces '{out_kind}', but {after} needs '{in_kind}'.")
+
         if blueprint.lead_delegates:
             errors.append("Squad runs are orchestrated in order; dynamic agent delegation is disabled.")
         if blueprint.lead is None and not member_ids:
