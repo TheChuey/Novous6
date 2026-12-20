@@ -1,0 +1,10 @@
+{
+  "name": "tool-error",
+  "description": "The search failed; the tool returns an error, so nothing_found.",
+  "question": "measles incubation period",
+  "input": {"query": "measles incubation period"},
+  "tool_results": [
+    {"tool": "internet_Search_URL_finder", "output": "{\"phrase\": \"measles incubation period\", \"results\": [], \"error\": \"Search provider unavailable.\"}"}
+  ],
+  "expected_status": "nothing_found"
+}

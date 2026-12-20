@@ -41,6 +41,8 @@ LIBRARY_PATHS_FILE = "library_paths.json"
 SUBAGENT_PATHS_FILE = "subagent_paths.json"
 DEFINITION_SUFFIXES = (".md", ".yaml")
 DEFAULT_FOLDER = "uncategorized"
+# Reserved filename: a Novus7 part's manifest (library/agents/<id>/agent.yaml), skipped by the agent scan.
+PART_MANIFEST = "agent.yaml"
 _FOLDER_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # micro_agents (library/micro_agents/) and micro (library/squads/<id>/micro/) hold micro agent
 # definitions, which are YAML too but are not sub-agents (micro_agents component). skills
@@ -156,6 +158,10 @@ def _walk(source: Path, suffix: str) -> list[Path]:
             key=str.lower,
         )
         for name in sorted(filenames, key=str.lower):
+            # ``agent.yaml`` is reserved: it is a Novus7 part manifest (library/agents/<id>/agent.yaml),
+            # not a stand-alone sub-agent definition, so the agent scan never treats it as one.
+            if name.lower() == PART_MANIFEST:
+                continue
             if name.lower().endswith(suffix) and not name.startswith("."):
                 found.append(Path(dirpath) / name)
     return found

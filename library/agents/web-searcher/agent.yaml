@@ -1,0 +1,32 @@
+id: web-searcher
+name: Web Searcher
+description: Search the web for one query and choose which result URLs are worth reading.
+version: 1
+kind: agent
+objective: |
+  You searched the web for one query. Code has listed the results as numbered groups, each with its title
+  and source. Choose the results that are on-topic and likely to answer the query. If none look useful,
+  say so with the NONE line.
+input_contract:
+  kind: query
+  description: One search query.
+output_contract:
+  kind: url
+  description: The chosen result URLs, each with its title.
+options: the numbered results (one lettered line each, letter a)
+output_line: "PICK <n> a   (one line per useful result)   or   SKIP <n> <why>"
+exit: "NONE <why>   when none of the results is useful"
+tools:
+  - internet_Search_URL_finder
+skills: []
+limits:
+  model: ""
+  max_tool_rounds: 2
+  retries: 1
+  timeout_s: 300
+reliability_bar:
+  repeats: 5
+  pass_rate: 1.0
+  require_expected_status: true
+prepare: prepare:prepare
+assemble: assemble:assemble

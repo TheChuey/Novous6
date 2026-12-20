@@ -25,6 +25,7 @@ from core_engine.interface_core_engine import library_sources
 from core_engine.interface_core_engine import agent_library, tool_catalog
 from core_engine.interface_core_engine import agent_management
 from library.interface_library import all_sources
+from parts import interface_parts as part_api
 from orchestration.interface_orchestration import (
     CODE_SQUAD_ID, LEAD_NOVOUS_STEPS, PROGRAMMATIC_SQUAD_STEPS, LeadPattern, SequentialPattern, skills_host,
     squad_registry,
@@ -114,6 +115,24 @@ class SquadArchitect:
 
     def describe_agent(self, agent_id: str) -> dict[str, Any] | None:
         """One node of the squad graph: identity, kind, mode, tools and delegation allow-list."""
+        if part_api.is_part(agent_id):
+            pdef = part_api.read_definition(agent_id)
+            return {
+                "id": agent_id,
+                "kind": "subagent",  # a part is run as a background member, through parts.run_part
+                "name": str(pdef.name or agent_id),
+                "description": str(pdef.description),
+                "mode": "agent",
+                "tools": list(pdef.tools),
+                "allowed_subagents": [],
+                "path": f"library/agents/{agent_id}/agent.yaml",
+                "source": "library",
+                "external": False,
+                "folder": "agents",
+                "part": True,
+                "input_contract": pdef.input_contract.model_dump(),
+                "output_contract": pdef.output_contract.model_dump(),
+            }
         definition = agent_library.definition_kind(agent_id)
         if definition is None:
             return None

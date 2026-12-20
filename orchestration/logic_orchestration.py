@@ -52,6 +52,7 @@ from squad_skills import interface_squad_skills as squad_skills
 from modelProfiles.interface_modelProfiles import model_profiles
 from core_engine.interface_core_engine import AgentProfile
 from orchestration import logic_topic_plan as topic_plans
+from parts import interface_parts as part_api
 from orchestration.schemas_orchestration import (
     CodeSquadRunContext,
     OrchestrationRequest,
@@ -1077,6 +1078,25 @@ class SquadRegistry:
                     "source": agent_library.definition_source(path),
                 }
             )
+        # Novus7 parts (library/agents/<id>/agent.yaml) are selectable as sub-agent members too.
+        known_ids = {sub["id"] for sub in subagents}
+        for part_id in part_api.list_parts_ids():
+            if part_id in known_ids:
+                continue
+            try:
+                pdef = part_api.read_definition(part_id)
+            except part_api.PartError:
+                continue
+            subagents.append({
+                "id": part_id,
+                "name": pdef.name or part_id,
+                "description": pdef.description,
+                "path": f"library/agents/{part_id}/agent.yaml",
+                "external": False,
+                "folder": "agents",
+                "source": "library",
+                "part": True,
+            })
         return {"agents": agents, "subagents": subagents}
 
     def list_squads(self) -> list[dict[str, Any]]:
@@ -3876,12 +3896,25 @@ class _LeadState:
         self.skills: dict[str, list[str]] = {}
         self.output_folder = ""
         self.assets_folder = ""
+        # Novus7 parts: members that are agent packages (library/agents/<id>/), run through parts.run_part
+        # instead of a model turn. Their code prepares the options and assembles the result.
+        self.part_members: set[str] = set()
+        self.part_defs: dict[str, Any] = {}
+        self.part_deliverables: dict[str, list[dict[str, Any]]] = {}  # task id -> assembled records
         for agent in self.members:
             if agent in LEAD_NOVOUS_STEPS:
                 self.roles[agent], self.tools[agent] = LEAD_NOVOUS_STEPS[agent], []
                 continue
             if agent in PROGRAMMATIC_SQUAD_STEPS:
                 self.roles[agent], self.tools[agent] = "programmatic step run by Novous", []
+                continue
+            if part_api.is_part(agent):
+                pdef = part_api.read_definition(agent)
+                self.part_members.add(agent)
+                self.part_defs[agent] = pdef
+                self.roles[agent] = _one_line(pdef.description or pdef.name or agent, 160)
+                self.tools[agent] = list(pdef.tools)
+                self.member_models[agent] = pdef.model or LEAD_DEFAULT_MODEL
                 continue
             meta, body = subagent_runner.load_agent(agent)
             self.roles[agent] = _one_line(meta.get("description") or meta.get("name") or "", 160)
@@ -4710,6 +4743,8 @@ class LeadPattern(BasePattern):
             return self._search_knowledge(state, task)
         if agent == SAVE_FILE_STEP:
             return self._save_file(state, previous, task)
+        if agent in getattr(state, "part_members", ()):
+            return self._run_part_member(state, task, previous)
         if novous_steps.get(agent):
             return self._run_novous_step(state, task)
         handler = PROGRAMMATIC_SQUAD_STEPS.get(agent)
@@ -4785,6 +4820,159 @@ class LeadPattern(BasePattern):
         if MEMBER_BLOCKED_RE.match(str(output)):
             return None, MemberBlocked(_lead_cap(str(output).strip(), LEAD_CAPS["latest"]))
         return self._run_micro_agents(state, task, str(output), turn_results)
+
+    # --- Novus7 parts: a member that is an agent package, run through parts.run_part ---------
+
+    _PART_ITEM_CAP = 10
+
+    def _run_part_member(self, state: _LeadState, task: dict[str, Any],
+                         previous: dict[str, Any] | None) -> tuple[str | None, Exception | None]:
+        """Run a part member through ``parts.run_part``: code prepares the options, the model picks, code
+        checks and assembles. One task may loop over several items (e.g. one URL each), built from the
+        previous part's deliverable; each item passes or fails on its own."""
+        run, agent = state.run, task["agent"]
+        pdef = state.part_defs[agent]
+        if previous and previous["agent"] in state.part_members:
+            prev_out = state.part_defs[previous["agent"]].output_contract
+            if not prev_out.satisfies(pdef.input_contract):
+                return None, RuntimeError(
+                    f"Contract mismatch: {previous['agent']} produces '{prev_out.kind}', but {agent} needs "
+                    f"'{pdef.input_contract.kind}'. Fix the squad order or the parts.")
+        try:
+            part = part_api.load_part(agent)
+        except part_api.PartError as exc:
+            return None, RuntimeError(f"Part '{agent}' could not be loaded: {exc}")
+        items = self._part_items(state, pdef, previous)
+        if not items:
+            return None, RuntimeError(f"{agent} had no input to work on (needs '{pdef.input_contract.kind}').")
+        telemetry_bus.log_event(run.trace_id, "AGENT_MESSAGE", "orchestrator", agent,
+                                {"summary": f"Part started: {len(items)} item(s)", "status": "running"})
+        model = state.member_models.get(agent) or LEAD_DEFAULT_MODEL
+        records: list[dict[str, Any]] = []
+        statuses: list[str] = []
+        notes: list[str] = []
+        for index, item in enumerate(items, 1):
+            ptask = part_api.PartTask(question=task["task"], input=item, item_id=str(item.get("id") or index))
+            context = self._part_context(state, agent, model, item)
+            result = part_api.run_part(part, ptask, context)
+            statuses.append(result.status)
+            if result.status == "success" and isinstance(result.deliverable, list):
+                records.extend(result.deliverable)
+            notes.append(f"item {ptask.item_id} ({self._item_label(item)}): {result.status}"
+                         + (f" — {'; '.join(result.problems)}" if result.problems else ""))
+        state.part_deliverables[task["id"]] = records
+        summary = self._format_part_deliverable(pdef, records, notes)
+        squad_scratchpad.post(run.trace_id, agent, "note", f"{task['id']} {agent} result", summary)
+        if not records and statuses and all(status == "error" for status in statuses):
+            return None, RuntimeError(f"{agent} failed on every item:\n" + "\n".join(notes))
+        telemetry_bus.log_event(run.trace_id, "AGENT_MESSAGE", agent, "orchestrator",
+                                {"summary": "Part completed", "status": "success"})
+        return summary, None
+
+    def _part_items(self, state: _LeadState, pdef: Any,
+                    previous: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """The single inputs this part works on: one per record of the previous part's deliverable that fits
+        this part's input contract, else one item built from the run parameters or the objective."""
+        kind = pdef.input_contract.kind
+        items: list[dict[str, Any]] = []
+        prev_records = state.part_deliverables.get(previous["id"]) if previous else None
+        if prev_records:
+            for record in prev_records:
+                if kind in ("url", "pdf_url"):
+                    value = record.get("url")
+                    if value:
+                        items.append({"url": value, "title": record.get("title", "")})
+                elif kind in ("passage", "note", "text", "passages"):
+                    value = record.get("quote") or record.get("text") or record.get("note")
+                    if value:
+                        items.append({"passage": value, "url": record.get("url", "")})
+                elif kind in ("document_id", "file_path", "query"):
+                    value = record.get(kind) or record.get("url")
+                    if value:
+                        items.append({kind: value})
+        if not items:
+            params = state.run.request.parameters or {}
+            single = {key: params[key] for key in
+                      ("url", "pdf_url", "document_id", "file_path", "query", "text", "passage")
+                      if params.get(key)}
+            if single:
+                items = [single]
+            else:
+                items = [{"query" if kind == "query" else "text": state.objective}]
+        # Drop duplicates (same locked value) and cap, so one step can't explode into unbounded calls.
+        seen: set[str] = set()
+        unique: list[dict[str, Any]] = []
+        for item in items:
+            key = json.dumps(item, sort_keys=True, default=str)
+            if key not in seen:
+                seen.add(key)
+                unique.append(item)
+        return unique[: self._PART_ITEM_CAP]
+
+    @staticmethod
+    def _item_label(item: dict[str, Any]) -> str:
+        for key in ("url", "pdf_url", "document_id", "file_path", "query"):
+            if item.get(key):
+                return _one_line(str(item[key]), 80)
+        return _one_line(str(item.get("passage") or item.get("text") or ""), 80)
+
+    def _part_context(self, state: _LeadState, agent: str, model: str,
+                      item: dict[str, Any]) -> "part_api.PartContext":
+        """A live PartContext: ``ask`` is one serialized model call (the part's model only picks, no tool
+        loop); ``run_tool`` dispatches an allow-listed tool locked to this item's input value."""
+        trace_id = state.run.trace_id
+        num_ctx = model_profiles.effective(model)["num_ctx"]
+        timeout_s = float(state.nodes.get(agent, {}).get("timeout_s") or LEAD_NODE_DEFAULTS["timeout_s"])
+        deadline = min(time.monotonic() + timeout_s, state.deadline)
+        allowed_tools = set(state.part_defs[agent].tools)
+        locked = {str(value) for key, value in item.items()
+                  if key in ("url", "pdf_url") and value}
+
+        def ask(system: str, user: str) -> str:
+            if codebuilder_run_state.is_cancelled(trace_id):
+                raise AgentTurnStopped("cancelled", "The run was cancelled.", "")
+            response = serialized_ollama_chat(
+                model=model,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                options={"temperature": 0, "num_ctx": num_ctx},
+                timeout=max(0.1, deadline - time.monotonic()),
+            )
+            message = response.get("message") if isinstance(response, dict) else getattr(response, "message", None)
+            content = (message or {}).get("content") if isinstance(message, dict) else getattr(message, "content", "")
+            return str(content or "")
+
+        def run_tool(name: str, args: dict[str, Any]) -> str:
+            if name not in allowed_tools:
+                return f'{{"error": "Tool {name} is not allowed for this part."}}'
+            # Lock a web/PDF tool to this item's URL: a part may only read the one input it was given.
+            for key in ("url", "urls"):
+                value = args.get(key)
+                if value and locked and not locked.intersection(
+                        {value} if isinstance(value, str) else {str(v) for v in value}):
+                    return f'{{"error": "This part may only read {sorted(locked)}, not {value}."}}'
+            functions = tool_catalog.get_tools([name])
+            if not functions:
+                return f'{{"error": "Tool {name} is not available."}}'
+            try:
+                return str(functions[0](**{key: value for key, value in args.items()}))
+            except Exception as exc:  # a tool failure is evidence, not a crash
+                return f'{{"error": "{type(exc).__name__}: {exc}"}}'
+
+        return part_api.PartContext(ask=ask, run_tool=run_tool, model=model)
+
+    @staticmethod
+    def _format_part_deliverable(pdef: Any, records: list[dict[str, Any]], notes: list[str]) -> str:
+        """A readable result the Lead and the next step can use: the assembled records, then one line per
+        item. The structured records are kept on the state for the next part; this text is the handoff."""
+        lines = [f"{pdef.name or pdef.id}: {len(records)} result(s)."]
+        for record in records[:50]:
+            quote = _one_line(str(record.get("quote") or record.get("text") or record.get("note") or ""), 300)
+            where = record.get("url") or record.get("page") or record.get("title") or ""
+            lines.append(f"- {quote}" + (f"  [{_one_line(str(where), 120)}]" if where else ""))
+        if notes:
+            lines.append("\nItems:")
+            lines.extend(f"  {note}" for note in notes)
+        return "\n".join(lines)
 
     # --- Micro agents (micro_agents component): a sub-agent's group and the Lead's pairs ----
 

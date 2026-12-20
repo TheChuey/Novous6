@@ -1,0 +1,8 @@
+{
+  "name": "missing-input",
+  "description": "No query, so no search and no options (nothing_found).",
+  "question": "",
+  "input": {},
+  "tool_results": [],
+  "expected_status": "nothing_found"
+}

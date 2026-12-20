@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "research-lite",
+  "name": "Research Lite",
+  "description": "A Novus7 squad built from parts: the Web Searcher finds source URLs for a question and the Page Reader reads each one, returning the exact passages that answer it. The Lead writes the answer from those passages.",
+  "objective": "Answer one question from the web: find source URLs, read each page, and return passages with their URLs.",
+  "pattern": "lead",
+  "lead": "research-lite-lead",
+  "members": [
+    "web-searcher",
+    "page-reader"
+  ],
+  "pipeline": {
+    "nodes": [
+      {"agent": "web-searcher", "max_calls": 2, "timeout_s": 600},
+      {"agent": "page-reader", "max_calls": 3, "timeout_s": 900}
+    ],
+    "edges": [
+      ["START", "web-searcher"],
+      ["START", "FINISH"],
+      ["web-searcher", "page-reader"],
+      ["web-searcher", "FINISH"],
+      ["page-reader", "page-reader"],
+      ["page-reader", "web-searcher"],
+      ["page-reader", "FINISH"]
+    ],
+    "limits": {"max_cycles": 8, "max_invalid_retries": 2, "lead_timeout_s": 120, "run_timeout_s": 3600}
+  }
+}
