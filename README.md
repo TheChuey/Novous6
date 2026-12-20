@@ -1,11 +1,11 @@
-# Novous6
+# Novous7
 
-Novous6 is a local-first workspace for building and running AI agent squads. It combines a FastAPI
+Novous7 is a local-first workspace for building and running AI agent squads. It combines a FastAPI
 backend with a browser interface for squad orchestration, building, tools, skills, knowledge retrieval,
 scratchpad memory, and run inspection.
 
 The application was previously developed as Novous5-v1. The checkout directory may still be named
-`E:\Novous5-v1`; that legacy folder name does not change the app's Novous6 identity.
+`E:\Novous5-v1`; that legacy folder name does not change the app's Novous7 identity.
 
 ## Run locally
 
@@ -65,6 +65,6 @@ python -m pytest E:\Novous5-misc\tests
 node --test "E:\Novous5-misc\tests\test_*.mjs"
 ```
 
-- [Novous6 AI application guide](app_documentation/Novous6_AI_Application_Guide.md)
-- [Novous6 test results and lessons](app_documentation/Novous6_Test_Results_and_Lessons.md)
+- [Novous7 AI application guide](app_documentation/Novous6_AI_Application_Guide.md)
+- [Novous7 test results and lessons](app_documentation/Novous6_Test_Results_and_Lessons.md)
 - [Novous orchestration design](orchestration/README_orchestration.md)

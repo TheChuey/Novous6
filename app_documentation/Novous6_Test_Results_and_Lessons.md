@@ -1,6 +1,6 @@
-# Novous6 test results and lessons
+# Novous7 test results and lessons
 
-This log preserves lessons from Novous5 development and records verified Novous6 test runs. Read it before
+This log preserves lessons from Novous5 development and records verified Novous7 test runs. Read it before
 changing how agents, squads or the Manager work, and add to it after a test run or real run reveals something
 worth retaining.
 
@@ -196,10 +196,10 @@ Use this format:
   Novous. The broader architecture/skill runtime suite had 131 passes and the previously documented
   `html-components` case failure.
 
-### 2026-12-09 — Novous6 architecture and engine checks
+### 2026-12-09 — Novous7 architecture and engine checks
 - Command: `python -m pytest E:\Novous5-misc\tests\test_architecture.py E:\Novous5-misc\tests\test_engine_architecture.py -q`
 - Result: passed, 92 tests.
-- Notes: `python about\about.py` synchronized the Novous6 heading and browser-tab titles.
+- Notes: `python about\about.py` synchronized the Novous7 heading and browser-tab titles.
 
 ### 2026-12-09 — Research Squad application build
 - Command: created and saved `Research Squad` through Squad Developer, then started
@@ -394,7 +394,7 @@ Most runs use `qwen2.5-coder:14b`. These lessons are about how such a model beha
       and a test uses the prompt's exact words.
 
 19. **A built squad is only partial until its real capabilities are proven.**
-    - **Seen in:** the 2026-12-09 Research Squad build. Novous6 created and registered a Lead, five
+    - **Seen in:** the 2026-12-09 Research Squad build. Novous7 created and registered a Lead, five
       sub-agents, assigned reusable tools, and saved a linear pipeline. A live run reached every pipeline
       member, but Verification failed and the final run ended `incomplete`.
     - **Lesson:** separate application existence from execution success. Save and Run Inspector can prove

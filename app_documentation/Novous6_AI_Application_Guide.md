@@ -1,13 +1,13 @@
-# Novous6 AI application guide
+# Novous7 AI application guide
 
 ## Purpose
 
-Novous6 is a local-first workspace for building and running AI agent squads. A FastAPI server provides
+Novous7 is a local-first workspace for building and running AI agent squads. A FastAPI server provides
 the application API and serves a browser interface. Ollama supplies local model inference; squads,
 skills, tools, knowledge retrieval, and scratchpad memory support agent work.
 
 The codebase was developed as Novous5-v1 and retains some legacy folder names and historical references.
-The current product name is Novous6.
+The current product name is Novous7.
 
 ## Run and use the application
 
@@ -345,8 +345,8 @@ python -m pytest E:\Novous5-misc\tests
 node --test "E:\Novous5-misc\tests\test_*.mjs"
 ```
 
-The adjacent [Novous6 test results and lessons](Novous6_Test_Results_and_Lessons.md) records verified
+The adjacent [Novous7 test results and lessons](Novous6_Test_Results_and_Lessons.md) records verified
 test runs and durable findings. Generate the local, source-only code snapshot with
 `python app_documentation/generate_code_snapshot.py`. Its output is excluded from Git; review it before
 sharing. Once generated, it is available at
-[Novous6 complete code snapshot](docs/NOVOUS6_COMPLETE_CODE_SNAPSHOT.md).
+[Novous7 complete code snapshot](docs/NOVOUS6_COMPLETE_CODE_SNAPSHOT.md).
