@@ -7,7 +7,7 @@ import ollama
 from pydantic import BaseModel, Field
 
 from .logic_agent_diagnostics import check_model, describe, diagnostics, refine_suggestions, suggest
-from .parts_diagnostics import list_parts, run_part_cases, run_part_once
+from .parts_diagnostics import list_parts, part_code, run_part_cases, run_part_once
 from .schemas_agent_diagnostics import DiagnosticCase, DiagnosticSelection, ModelCheck, SuggestionRefinement
 from parts.logic_parts import PartError
 
@@ -135,6 +135,15 @@ def cancel_run(identifier: str):
 def parts_list():
     """Every part in library/agents/ with its contracts, reliability bar and case names."""
     return {"parts": list_parts()}
+
+
+@router.get("/parts/{part_id}/code")
+def parts_code(part_id: str):
+    """The part's agent.yaml and Python modules, read-only, for the "View Python code" viewer."""
+    try:
+        return part_code(part_id)
+    except PartError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.post("/parts/{part_id}/run")

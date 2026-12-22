@@ -24,6 +24,7 @@ import { buildTestPanel } from './test_panel.js';
 import { openMicroToolTest } from './micro/micro_test.js';
 import { openMicroMaker } from './micro/micro_maker.js';
 import { microColor } from './micro/micro_colors.js';
+import { iconPaths } from './icons.js';
 import {
   CANVAS, DEFAULT_MODEL_LABEL, FINISH, LIMIT_RANGES, NODE_RANGES, START, addEdge, addLead, addMember, allIds,
   NOVOUS_STEPS, addNovousStep, addPart, attachMicro, attachPair, autoLayout, detachMicro, microProblem, microRows, checkDraft, connectProblem, curveControl, draftFromDetail, draftFromStored,
@@ -43,6 +44,22 @@ const PANEL_SIZES_KEY = 'novous.squadBuilder.panels';
 const PANEL_LIMITS = { left: [160, 0.4], right: [240, 0.6] };
 const CANVAS_MIN = 360;
 const SPLITTER = 12;
+// Novus7 canvas vocabulary: a part's mode as a human job, and a Novous step's role as a short kind.
+const PART_JOB = { pick: 'Find & read', label: 'Judge', list: 'Write queries', write: 'Write prose', command: 'Build' };
+const STEP_KIND = {
+  questionnaire: 'input', 'rag-retriever': 'input', 'save-file': 'output',
+  'build-references': 'rewrite', 'check-citations': 'check', 'build-topic-plan': 'rewrite',
+};
+// The function icon drawn inside a node: a part by its mode, a Novous step by its id (then by kind).
+const PART_ICON = { pick: 'search', label: 'scale', list: 'list', write: 'pen', command: 'terminal' };
+const STEP_ICON = {
+  questionnaire: 'help-circle', 'rag-retriever': 'database', 'check-citations': 'check-square',
+  'save-file': 'save', 'build-references': 'list', 'build-topic-plan': 'file-code',
+};
+const STEP_KIND_ICON = { input: 'help-circle', check: 'check-square', rewrite: 'refresh', output: 'save' };
+// Node silhouette geometry: how far a step's parallelogram leans, and a part hexagon's point depth.
+const SKEW = 14;
+const NOTCH = 16;
 
 let mounted = null;
 
@@ -161,6 +178,17 @@ export function renderSquadDeveloper(container, payload = null) {
           <div data-role="banner"></div>
           <svg class="sf-canvas" data-role="canvas" viewBox="0 0 ${CANVAS.width} ${CANVAS.height}" tabindex="0"
                role="group" aria-label="Pipeline canvas"></svg>
+          <div class="sf-legend" aria-hidden="true">
+            <span class="sf-legend-item"><span class="sf-legend-swatch is-lead"></span>Lead</span>
+            <span class="sf-legend-item"><span class="sf-legend-swatch is-member"></span>Sub-agent</span>
+            <span class="sf-legend-item"><span class="sf-legend-swatch is-part"></span>Part (job · in → out)</span>
+            <span class="sf-legend-item"><span class="sf-legend-swatch is-step"></span>Novous step</span>
+            <span class="sf-legend-item"><span class="sf-legend-swatch is-terminal"></span>START / FINISH</span>
+            <span class="sf-legend-sep" role="separator"></span>
+            <span class="sf-legend-item"><span class="sf-legend-line is-handoff"></span>Handoff</span>
+            <span class="sf-legend-item"><span class="sf-legend-line is-rework"></span>Rework (retry)</span>
+            <span class="sf-legend-item"><span class="sf-legend-line is-mismatch"></span>Contract mismatch</span>
+          </div>
           <div class="sf-order" data-role="order"></div>
           <div class="sf-checks" data-role="checks" aria-live="polite"></div>
           <p class="small sf-status" data-role="status" role="status" aria-live="polite"></p>
@@ -258,12 +286,14 @@ export function renderSquadDeveloper(container, payload = null) {
         state.partDefs = (data.parts || []).map(part => ({
           id: part.id, name: part.name || part.id, mode: part.mode,
           tools: part.tools || [], description: part.description || '',
+          input_contract: part.input_contract || null, output_contract: part.output_contract || null,
         })).sort((a, b) => a.name.localeCompare(b.name));
       } catch {
         state.partDefs = [];
       }
     }
     renderPartSelect();
+    if (state.draft) renderCanvas();  // part styling and edge labels appear once the list is loaded
   }
 
   function renderPartSelect() {
@@ -275,6 +305,25 @@ export function renderSquadDeveloper(container, payload = null) {
 
   function partDef(id) {
     return state.partDefs.find(part => part.id === id) || { name: id };
+  }
+
+  /** The part definition for an id, or null when it is not a part (a plain sub-agent or a Novous step).
+   * A member whose id is a known part is treated as a part — the same convention the Diagnose button uses. */
+  function partInfo(id) {
+    return state.partDefs.find(part => part.id === id) || null;
+  }
+
+  function isPart(agent) {
+    return Boolean(agent) && !agent.programmatic && state.partDefs.some(part => part.id === agent.agent_id);
+  }
+
+  const contractKind = contract => (contract && contract.kind) || '—';
+
+  /** Whether a producer's output contract can feed a consumer's input contract (Contract.satisfies). */
+  function contractsFit(outContract, inContract) {
+    const want = (inContract && inContract.kind) || '';
+    const have = (outContract && outContract.kind) || '';
+    return !want || want === 'any' || want === have;
   }
 
   function microName(id) {
@@ -645,12 +694,73 @@ export function renderSquadDeveloper(container, payload = null) {
     return draft.lead ? at(draft.lead.agent_id) : (draft.leadSpot || { x: CANVAS.width / 2, y: 60 });
   }
 
-  function border(from, to, box) {
+  function border(from, to, box, skew = 0) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     if (!dx && !dy) return { ...from };
-    const scale = Math.min((box.w / 2) / Math.abs(dx || 1e-9), (box.h / 2) / Math.abs(dy || 1e-9));
-    return { x: from.x + dx * scale, y: from.y + dy * scale };
+    const hScale = (box.w / 2) / Math.abs(dx || 1e-9);
+    const vScale = (box.h / 2) / Math.abs(dy || 1e-9);
+    const point = { x: from.x + dx * Math.min(hScale, vScale), y: from.y + dy * Math.min(hScale, vScale) };
+    // A parallelogram step: when the arrow meets a (slanted) left/right side, pull x in to the real edge.
+    if (skew && hScale <= vScale) {
+      const t = (point.y - (from.y - box.h / 2)) / box.h;  // 0 at the top, 1 at the bottom
+      point.x = point.x < from.x ? from.x - box.w / 2 + skew * (1 - t) : from.x + box.w / 2 - skew * t;
+    }
+    return point;
+  }
+
+  /** The node kind for an id (for silhouette, skew and handle insets): terminal, lead, part, programmatic
+   * step or plain member. */
+  function kindOf(id) {
+    if (id === START || id === FINISH) return 'terminal';
+    const found = agentById(id);
+    if (!found) return 'member';
+    if (found.isLead) return 'lead';
+    if (found.agent.programmatic) return 'programmatic';
+    return partInfo(id) ? 'part' : 'member';
+  }
+
+  const skewOf = id => (kindOf(id) === 'programmatic' ? SKEW : 0);
+
+  /** The silhouette path for a node, sized to its box: hexagon (part), parallelogram (step), or a rounded
+   * rectangle (member / lead / terminal). */
+  function nodeShapePath(kind, left, top, box) {
+    const right = left + box.w;
+    const bottom = top + box.h;
+    const cy = top + box.h / 2;
+    if (kind === 'part') {
+      return `M${left + NOTCH},${top} H${right - NOTCH} L${right},${cy} L${right - NOTCH},${bottom} `
+        + `H${left + NOTCH} L${left},${cy} Z`;
+    }
+    if (kind === 'programmatic') {
+      return `M${left + SKEW},${top} H${right} L${right - SKEW},${bottom} H${left} Z`;
+    }
+    const r = Math.min(kind === 'terminal' ? 18 : 9, box.w / 2, box.h / 2);
+    return `M${left + r},${top} H${right - r} A${r},${r} 0 0 1 ${right},${top + r} V${bottom - r} `
+      + `A${r},${r} 0 0 1 ${right - r},${bottom} H${left + r} A${r},${r} 0 0 1 ${left},${bottom - r} `
+      + `V${top + r} A${r},${r} 0 0 1 ${left + r},${top} Z`;
+  }
+
+  /** Where a shape's corner features sit, so the step-number badge, the right ● port and the × delete
+   * handle land on the silhouette rather than off a pointed/slanted corner. */
+  function shapeInset(kind) {
+    if (kind === 'part') return { badge: NOTCH, port: 0, del: NOTCH };
+    if (kind === 'programmatic') return { badge: SKEW, port: SKEW / 2, del: 0 };
+    return { badge: 0, port: 0, del: 0 };
+  }
+
+  /** The function icon name for a node (a part by mode, a step by id/kind), or null for other kinds. */
+  function nodeIcon(kind, id) {
+    if (kind === 'part') return PART_ICON[partInfo(id)?.mode] || 'search';
+    if (kind === 'programmatic') return STEP_ICON[id] || STEP_KIND_ICON[STEP_KIND[id]] || 'file-code';
+    return null;
+  }
+
+  /** A Lucide glyph (24×24) scaled and centred at (cx, cy) for drawing inside a node. */
+  function nodeIconSvg(name, cx, cy, size = 16) {
+    const s = size / 24;
+    return `<g class="sf-node-icon" transform="translate(${(cx - size / 2).toFixed(2)},${(cy - size / 2).toFixed(2)}) scale(${s.toFixed(3)})"
+        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths(name)}</g>`;
   }
 
   /** Straight arrows, bowed pairs, rework arcs below the row, and a loop above a node for a retry. */
@@ -662,9 +772,34 @@ export function renderSquadDeveloper(container, payload = null) {
     }
     const b = at(to);
     const control = curveControl(a, b, shape);
-    const start = border(a, control || b, boxOf(from));
-    const end = border(b, control || a, boxOf(to));
+    const start = border(a, control || b, boxOf(from), skewOf(from));
+    const end = border(b, control || a, boxOf(to), skewOf(to));
     return control ? `M${start.x},${start.y} Q${control.x},${control.y} ${end.x},${end.y}` : `M${start.x},${start.y} L${end.x},${end.y}`;
+  }
+
+  /** The point to hang an edge's contract label on: the midpoint of a straight line, or the bezier point
+   * at t=0.5 for a bowed pair/rework curve. */
+  function edgeMidpoint(from, to, shape) {
+    const a = at(from);
+    const b = at(to);
+    const control = curveControl(a, b, shape);
+    if (!control) return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return { x: 0.25 * a.x + 0.5 * control.x + 0.25 * b.x, y: 0.25 * a.y + 0.5 * control.y + 0.25 * b.y };
+  }
+
+  /** What one member node shows: a part its job and input -> output contract, a Novous step its role kind,
+   * a plain sub-agent its tool count. Returns { kind, subtitle } for nodeSvg. */
+  function memberNode(member) {
+    if (member.programmatic) {
+      return { kind: 'programmatic', subtitle: `step · ${STEP_KIND[member.agent_id] || 'runs in code'}` };
+    }
+    const part = partInfo(member.agent_id);
+    if (part) {
+      const job = PART_JOB[part.mode] || part.mode || 'part';
+      return { kind: 'part', subtitle: `${job} · ${contractKind(part.input_contract)} → ${contractKind(part.output_contract)}` };
+    }
+    const n = member.tools.length;
+    return { kind: 'member', subtitle: `${n} tool${n === 1 ? '' : 's'}${skillsNote(member)}${newOrRenamed(member)}` };
   }
 
   function nodeSvg(id, title, subtitle, kind, { step = 0, port = false } = {}) {
@@ -675,13 +810,19 @@ export function renderSquadDeveloper(container, payload = null) {
       .filter(Boolean).join(' ');
     const left = c.x - box.w / 2;
     const top = c.y - box.h / 2;
+    const inset = shapeInset(kind);
+    const iconName = nodeIcon(kind, id);
+    // An icon sits at the left; nudge the centred text a touch right so the two do not collide.
+    const icon = iconName ? nodeIconSvg(iconName, left + inset.badge + 15, c.y) : '';
+    const tx = iconName ? c.x + 9 : c.x;
     return `<g class="${classes}" data-node="${esc(id)}" tabindex="0" role="button" aria-label="${step ? `Step ${step}: ` : ''}${esc(title)}${subtitle ? `, ${esc(subtitle)}` : ''}">
-      <rect x="${left}" y="${top}" width="${box.w}" height="${box.h}" rx="${kind === 'terminal' ? 18 : 9}"></rect>
-      <text x="${c.x}" y="${subtitle ? c.y - 3 : c.y + 4}" text-anchor="middle" class="sf-node-title">${esc(clip(title, 22))}</text>
-      ${subtitle ? `<text x="${c.x}" y="${c.y + 14}" text-anchor="middle" class="sf-node-sub">${esc(clip(subtitle, 28))}</text>` : ''}
-      ${step ? `<g class="sf-step" aria-hidden="true"><circle cx="${left + 3}" cy="${top + 3}" r="10"></circle>
-        <text x="${left + 3}" y="${top + 7}" text-anchor="middle">${step}</text></g>` : ''}
-      ${port ? `<circle class="sf-port" data-port="${esc(id)}" cx="${left + box.w}" cy="${c.y}" r="7"><title>Drag to the step that may follow</title></circle>` : ''}
+      <path class="sf-node-shape" d="${nodeShapePath(kind, left, top, box)}"></path>
+      ${icon}
+      <text x="${tx}" y="${subtitle ? c.y - 3 : c.y + 4}" text-anchor="middle" class="sf-node-title">${esc(clip(title, iconName ? 18 : 22))}</text>
+      ${subtitle ? `<text x="${tx}" y="${c.y + 14}" text-anchor="middle" class="sf-node-sub">${esc(clip(subtitle, iconName ? 24 : 28))}</text>` : ''}
+      ${step ? `<g class="sf-step" aria-hidden="true"><circle cx="${left + inset.badge + 3}" cy="${top + 3}" r="10"></circle>
+        <text x="${left + inset.badge + 3}" y="${top + 7}" text-anchor="middle">${step}</text></g>` : ''}
+      ${port ? `<circle class="sf-port" data-port="${esc(id)}" cx="${left + box.w - inset.port}" cy="${c.y}" r="7"><title>Drag to the step that may follow</title></circle>` : ''}
     </g>`;
   }
 
@@ -747,7 +888,7 @@ export function renderSquadDeveloper(container, payload = null) {
   function deleteHandleSvg(id) {
     const box = boxOf(id);
     const c = at(id);
-    const x = c.x + box.w / 2 - 2;
+    const x = c.x + box.w / 2 - 2 - shapeInset(kindOf(id)).del;
     const y = c.y - box.h / 2 + 2;
     return `<g class="sf-node-delete" data-delete-node="${esc(id)}" aria-hidden="true">
       <title>Delete ${esc(nameOf(id))}</title>
@@ -776,15 +917,30 @@ export function renderSquadDeveloper(container, payload = null) {
     const lead = draft.lead;
     const leadAt = leadSpot();
     const dropEdge = state.drag?.dropEdge ?? -1;
+    const labels = [];
     const edges = draft.edges.map((edge, index) => {
       const [from, to] = edge;
       const shape = edgeShape(draft, edge, depth);
       const selected = state.selection?.type === 'edge' && state.selection.index === index;
-      const classes = ['sf-edge', shape === 'rework' || shape === 'loop' ? 'is-rework' : '', selected ? 'is-selected' : '',
-        index === dropEdge ? 'is-drop-target' : ''].filter(Boolean).join(' ');
+      // A forward handoff between a part and the next step: label it with the data that flows, and flag a
+      // contract mismatch (a producer's output the consumer cannot accept) in red.
+      const fromPart = partInfo(from);
+      const toPart = partInfo(to);
+      const flow = shape !== 'rework' && shape !== 'loop' && (fromPart || toPart)
+        ? contractKind((fromPart?.output_contract) || (toPart?.input_contract)) : '';
+      const mismatch = Boolean(fromPart && toPart) && !contractsFit(fromPart.output_contract, toPart.input_contract);
+      const classes = ['sf-edge', shape === 'rework' || shape === 'loop' ? 'is-rework' : '', mismatch ? 'is-mismatch' : '',
+        selected ? 'is-selected' : '', index === dropEdge ? 'is-drop-target' : ''].filter(Boolean).join(' ');
       const d = edgePath(from, to, shape);
-      return `<path class="sf-edge-hit" d="${d}" data-edge="${index}"><title>${esc(nameOf(from))} → ${esc(nameOf(to))}</title></path>
-        <path class="${classes}" d="${d}" marker-end="url(#sf-arrow${selected || index === dropEdge ? '-selected' : ''})"></path>`;
+      const marker = mismatch && !(selected || index === dropEdge) ? 'sf-arrow-mismatch'
+        : `sf-arrow${selected || index === dropEdge ? '-selected' : ''}`;
+      if (flow && flow !== '—') {
+        const mid = edgeMidpoint(from, to, shape);
+        labels.push(`<text class="sf-edge-label${mismatch ? ' is-mismatch' : ''}" x="${mid.x}" y="${mid.y - 3}"
+          text-anchor="middle">${mismatch ? '⚠ ' : ''}${esc(flow)}</text>`);
+      }
+      return `<path class="sf-edge-hit" d="${d}" data-edge="${index}"><title>${esc(nameOf(from))} → ${esc(nameOf(to))}${mismatch ? ' — contract mismatch' : ''}</title></path>
+        <path class="${classes}" d="${d}" marker-end="url(#${marker})"></path>`;
     }).join('');
     const selectedAgent = state.selection?.type === 'node' && agentById(state.selection.id) ? state.selection.id : null;
     svg.innerHTML = `
@@ -793,16 +949,21 @@ export function renderSquadDeveloper(container, payload = null) {
           <path d="M0,0 L10,5 L0,10 z" class="sf-arrow-head"></path></marker>
         <marker id="sf-arrow-selected" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0,0 L10,5 L0,10 z" class="sf-arrow-head is-selected"></path></marker>
+        <marker id="sf-arrow-mismatch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="sf-arrow-head is-mismatch"></path></marker>
       </defs>
       <path class="sf-lead-span" d="M40,${leadAt.y + LEAD.h / 2 + 14} H${CANVAS.width - 40}"></path>
       <text x="${CANVAS.width - 44}" y="${leadAt.y + LEAD.h / 2 + 30}" text-anchor="end" class="sf-lead-note">The Lead picks each next step along these edges</text>
       ${edges}
+      ${labels.join('')}
       ${microSvg()}
       ${nodeSvg(START, 'START', '', 'terminal', { port: canEdit })}
       ${nodeSvg(FINISH, 'FINISH', '', 'terminal')}
-      ${draft.members.map(member => nodeSvg(member.agent_id, member.name || member.agent_id,
-        member.programmatic ? 'programmatic step' : `${member.tools.length} tool${member.tools.length === 1 ? '' : 's'}${skillsNote(member)}${newOrRenamed(member)}`,
-        member.programmatic ? 'programmatic' : 'member', { step: steps.get(member.agent_id) || 0, port: canEdit })).join('')}
+      ${draft.members.map(member => {
+        const { kind, subtitle } = memberNode(member);
+        return nodeSvg(member.agent_id, member.name || member.agent_id, subtitle, kind,
+          { step: steps.get(member.agent_id) || 0, port: canEdit });
+      }).join('')}
       ${lead ? nodeSvg(lead.agent_id, lead.name || lead.agent_id, `Lead${newOrRenamed(lead)}`, 'lead') : addLeadSvg()}
       ${canEdit && selectedAgent ? deleteHandleSvg(selectedAgent) : ''}
       <path class="sf-link-preview" data-role="link-preview" d=""></path>`;
@@ -1428,8 +1589,19 @@ export function renderSquadDeveloper(container, payload = null) {
       models.push(`<option value="${esc(agent.model)}" selected>${esc(agent.model)}</option>`);
     }
     const tag = isLead ? 'lead' : 'member';
-    return `${inspectorHead(isLead ? 'Lead' : 'Sub-agent', agent, isLead)}
+    const part = isPart(agent) ? partInfo(agent.agent_id) : null;
+    const partBanner = part ? `
+      <div class="sf-part-banner">
+        <p class="small"><strong>Part</strong> · ${esc(PART_JOB[part.mode] || part.mode || 'part')} ·
+          <code>${esc(contractKind(part.input_contract))}</code> → <code>${esc(contractKind(part.output_contract))}</code></p>
+        <div class="sf-prompt-head"><span class="small text-muted">One-job agent in <code>library/agents/${esc(agent.agent_id)}/</code></span>
+          <span class="sf-spacer"></span>
+          <button class="btn btn-sm" type="button" data-act="view-part-code"
+            title="Read this part's agent.yaml and Python (prepare, assemble, check), read-only">View Python code</button></div>
+      </div>` : '';
+    return `${inspectorHead(part ? 'Part' : (isLead ? 'Lead' : 'Sub-agent'), agent, isLead)}
       <p class="small text-muted">${agent.exists ? `Saved in ${esc(where)}` : `New: saved to ${esc(where)}`}</p>
+      ${partBanner}
       ${isLead ? '' : stepField(agent)}
       <label class="small">Name <input class="form-input" data-agent-field="name" data-agent="${tag}" maxlength="100" value="${esc(agent.name)}"></label>
       <label class="small">ID <input class="form-input" data-agent-field="agent_id" data-agent="${tag}" maxlength="64" value="${esc(agent.agent_id)}"
@@ -1745,6 +1917,7 @@ export function renderSquadDeveloper(container, payload = null) {
     if (!found) return;
     const { agent, isLead } = found;
     if (act === 'view-code') { openStepCode(agent); return; }
+    if (act === 'view-part-code') { openPartCode(agent); return; }
     if (act === 'delete-agent') { deleteAgent(agent.agent_id); return; }
     if (act === 'new-tool') {
       event.preventDefault();  // the button sits in the Tools summary: do not fold the list as well
@@ -2003,6 +2176,11 @@ export function renderSquadDeveloper(container, payload = null) {
     const step = NOVOUS_STEPS[agent.agent_id];
     const name = step ? step.name : (agent.name || agent.agent_id);
     return openCodeDialog(`Python code: ${name}`, () => Api.getNovousStepCode(agent.agent_id));
+  }
+
+  /** A part's agent.yaml and Python modules (prepare, assemble, check), read-only. */
+  function openPartCode(agent) {
+    return openCodeDialog(`Python code: ${agent.name || agent.agent_id}`, () => Api.getPartCode(agent.agent_id));
   }
 
   /** A skill's SKILL.md, test cases and scripts, read-only. */

@@ -370,6 +370,9 @@ export function renderInventoryView(container, payload = null) {
             ? part.tools.map(tool => `<span class="inv-chip">${esc(tool)}</span>`).join('')
             : '<span class="small text-muted">No tools: it decides from the input alone.</span>'}</div>
           <div class="toolbar-row inv-tool-actions">
+            <button type="button" class="btn btn-sm" data-act="part-code" data-part-id="${esc(part.id)}"
+              data-part-name="${esc(part.name || part.id)}"
+              title="Read this part's agent.yaml and Python (prepare, assemble, check), read-only">View Python code</button>
             <button type="button" class="btn btn-sm" data-act="diagnose-part" data-part-id="${esc(part.id)}"
               title="Run its recorded cases or try it live in Agent Diagnostics">Diagnose &amp; test</button>
           </div>
@@ -724,6 +727,11 @@ export function renderInventoryView(container, payload = null) {
     if (act === 'step-code') {
       const id = button.dataset.stepId;
       openCodeView(container, `Python code: ${button.dataset.stepName || id}`, () => Api.getNovousStepCode(id));
+      return;
+    }
+    if (act === 'part-code') {
+      openCodeView(container, `Python code: ${button.dataset.partName || button.dataset.partId}`,
+        () => Api.getPartCode(button.dataset.partId), detail => detail.note || '');
       return;
     }
     if (act === 'diagnose-part') {

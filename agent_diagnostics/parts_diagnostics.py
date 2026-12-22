@@ -18,7 +18,7 @@ from typing import Any
 from core_engine.interface_core_engine import serialized_ollama_chat, tool_catalog
 from orchestration.interface_orchestration import micro_host
 
-from parts import PartContext, PartTask, list_parts_ids, load_part, read_definition, run_part
+from parts import PartContext, PartTask, list_parts_ids, load_part, part_folder, read_definition, run_part
 from parts.logic_parts import AGENTS_ROOT, PartError, PreparedOptions, build_prompt
 
 STATUSES = ("success", "nothing_found", "error")
@@ -62,6 +62,53 @@ def list_parts() -> list[dict[str, Any]]:
             "cases": [case.get("name") for case in _cases(part_id)],
         })
     return found
+
+
+def part_code(part_id: str) -> dict[str, Any]:
+    """The part's own source for the read-only "View Python code" viewer: its ``agent.yaml``, then the
+    Python modules it names (prepare/assemble/check), then its README. Mirrors the micro-tool and Novous
+    step code viewers. ``note`` records when assemble/check fall back to the mode default
+    (``parts/modes.py``) instead of a file in the folder — the same fallback ``load_part`` applies."""
+    definition = read_definition(part_id)  # raises PartError when the id is not a part
+    folder = part_folder(part_id)
+    files: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> bool:
+        if path.name in seen or not path.is_file():
+            return False
+        seen.add(path.name)
+        files.append({
+            "path": f"library/agents/{part_id}/{path.name}",
+            "code": path.read_text(encoding="utf-8-sig"),
+        })
+        return True
+
+    add(folder / "agent.yaml")
+    has_assemble = False
+    for role, ref in (("prepare", definition.prepare), ("assemble", definition.assemble),
+                      ("check", definition.check)):
+        if not ref:
+            continue
+        module = ref.partition(":")[0]
+        added = add(folder / f"{module}.py")
+        if role == "assemble":
+            has_assemble = (folder / f"{module}.py").is_file()
+    for readme in sorted(folder.glob("README*.md")):
+        add(readme)
+
+    notes = []
+    if not has_assemble:
+        notes.append(f"assemble uses the {definition.mode} mode default (parts/modes.py)")
+    if not definition.check:
+        notes.append("no extra check module — the mode check always runs")
+    detail = "; ".join(notes) if notes else "prepare, assemble and check live in this folder"
+    return {
+        "id": definition.id,
+        "name": definition.name or definition.id,
+        "note": f"{definition.mode} part · {detail}",
+        "files": files,
+    }
 
 
 def _ask(model: str, timeout_s: float):

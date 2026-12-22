@@ -172,3 +172,35 @@ def test_run_part_extra_check_can_fail_the_pick():
     ctx = PartContext(ask=lambda system, user: "PICK 1 a")
     result = run_part(part, PartTask(question="q"), ctx)
     assert result.status == "error" and "not really supported" in result.problems[0]
+
+
+# --- part_code: the "View Python code" payload ------------------------------------------------
+
+def test_part_code_lists_yaml_and_modules():
+    from agent_diagnostics.parts_diagnostics import part_code
+
+    result = part_code("page-reader")
+    names = [f["path"].rsplit("/", 1)[-1] for f in result["files"]]
+    assert names[0] == "agent.yaml"          # agent.yaml always first
+    assert "prepare.py" in names
+    assert "assemble.py" in names            # page-reader ships its own assemble
+    assert "check.py" in names               # and its own check
+    assert all(entry["code"] for entry in result["files"])
+    assert result["id"] == "page-reader"
+
+
+def test_part_code_notes_mode_defaults_when_modules_absent():
+    from agent_diagnostics.parts_diagnostics import part_code
+
+    result = part_code("file-finder")
+    names = [f["path"].rsplit("/", 1)[-1] for f in result["files"]]
+    assert "prepare.py" in names
+    assert "check.py" not in names           # file-finder has no extra check module
+    assert "mode check" in result["note"]
+
+
+def test_part_code_unknown_part_raises():
+    from agent_diagnostics.parts_diagnostics import part_code
+
+    with pytest.raises(PartError):
+        part_code("no-such-part")

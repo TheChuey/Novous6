@@ -1356,20 +1356,51 @@ a.nav-menu-item { text-decoration: none; }
 .sf-spacer { flex: 1 1 auto; }
 .sf-node { cursor: grab; }
 .sf-node:active { cursor: grabbing; }
-.sf-node rect { fill: var(--bg-card); stroke: var(--border-color); stroke-width: 1.5; }
-.sf-node-member rect { stroke: #64748b; stroke-dasharray: 5 3; }
-.sf-node-lead rect { fill: var(--bg-elev); stroke: var(--warning); stroke-width: 2; }
-.sf-node-terminal rect { fill: var(--bg-elev); stroke: var(--text-muted); }
-.sf-node-programmatic rect { stroke: #14b8a6; }
-.sf-node.is-selected rect { stroke: var(--primary); stroke-width: 2.5; stroke-dasharray: none; }
-.sf-node.is-connecting rect { stroke: var(--success); stroke-width: 2.5; stroke-dasharray: none; }
-.sf-node:focus-visible rect { stroke: var(--primary); stroke-width: 2.5; }
+/* Node silhouettes are <path class="sf-node-shape"> (the Lead placeholder still uses a <rect>). */
+.sf-node rect, .sf-node .sf-node-shape { fill: var(--bg-card); stroke: var(--border-color); stroke-width: 1.5; }
+.sf-node-member .sf-node-shape { stroke: #64748b; stroke-dasharray: 5 3; }
+.sf-node-lead .sf-node-shape { fill: var(--bg-elev); stroke: var(--warning); stroke-width: 2; }
+.sf-node-terminal .sf-node-shape { fill: var(--bg-elev); stroke: var(--text-muted); }
+/* Novus7 Novous step: a parallelogram (process/data symbol). */
+.sf-node-programmatic .sf-node-shape { stroke: #14b8a6; }
+/* Novus7 part: a one-job agent with a typed contract — a hexagon in the accent colour. */
+.sf-node-part .sf-node-shape { stroke: var(--primary); stroke-dasharray: none; stroke-width: 1.8; }
+.sf-node.is-selected .sf-node-shape { stroke: var(--primary); stroke-width: 2.5; stroke-dasharray: none; }
+.sf-node.is-connecting .sf-node-shape { stroke: var(--success); stroke-width: 2.5; stroke-dasharray: none; }
+.sf-node:focus-visible .sf-node-shape { stroke: var(--primary); stroke-width: 2.5; }
 .sf-node:focus { outline: none; }
+/* The function icon inside a part/step node; the glyph inherits via currentColor. */
+.sf-node-icon { color: var(--text-muted); }
+.sf-node-part .sf-node-icon { color: var(--primary); }
+.sf-node-programmatic .sf-node-icon { color: #14b8a6; }
 .sf-edge { fill: none; stroke: #94a3b8; stroke-width: 1.8; pointer-events: none; }
 .sf-edge.is-rework { stroke: var(--warning); stroke-dasharray: 6 4; }
+.sf-edge.is-mismatch { stroke: var(--danger); }
 .sf-edge.is-selected { stroke: var(--primary); stroke-width: 2.6; }
 .sf-arrow-head { fill: #94a3b8; }
 .sf-arrow-head.is-selected { fill: var(--primary); }
+.sf-arrow-head.is-mismatch { fill: var(--danger); }
+/* Edge label: the data kind that flows along a handoff; a halo keeps it legible over the arrow. */
+.sf-edge-label { fill: var(--text-muted); font-size: 10px; font-weight: 600; paint-order: stroke;
+  stroke: var(--bg-dark); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.sf-edge-label.is-mismatch { fill: var(--danger); }
+/* Canvas legend: what the node and edge styles mean. */
+.sf-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; margin: .4rem .1rem 0;
+  font-size: .78rem; color: var(--text-muted); }
+.sf-legend-item { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.sf-legend-sep { width: 1px; align-self: stretch; min-height: 1rem; background: var(--border-color); }
+.sf-legend-swatch { width: 1.1rem; height: .7rem; border-radius: 3px; background: var(--bg-card);
+  border: 1.5px solid var(--border-color); }
+.sf-legend-swatch.is-lead { background: var(--bg-elev); border-color: var(--warning); border-width: 2px; }
+.sf-legend-swatch.is-member { border-color: #64748b; border-style: dashed; }
+.sf-legend-swatch.is-part { background: var(--primary); border: 0; border-radius: 0;
+  clip-path: polygon(14% 0, 86% 0, 100% 50%, 86% 100%, 14% 100%, 0 50%); }
+.sf-legend-swatch.is-step { background: #14b8a6; border: 0; border-radius: 0;
+  clip-path: polygon(20% 0, 100% 0, 80% 100%, 0 100%); }
+.sf-legend-swatch.is-terminal { background: var(--bg-elev); border-color: var(--text-muted); border-radius: 7px; }
+.sf-legend-line { width: 1.4rem; height: 0; border-top: 2px solid #94a3b8; }
+.sf-legend-line.is-rework { border-top-style: dashed; border-top-color: var(--warning); }
+.sf-legend-line.is-mismatch { border-top-color: var(--danger); }
 .sf-check { margin: 0; font-size: .82rem; padding-left: .55rem; border-left: 3px solid var(--border-color); }
 .sf-check.is-error { color: var(--danger); border-left-color: var(--danger); }
 .sf-check.is-warning { color: var(--warning); border-left-color: var(--warning); }
@@ -1399,8 +1430,8 @@ a.nav-menu-item { text-decoration: none; }
 .sf-port { fill: var(--bg-card); stroke: var(--primary); stroke-width: 2; cursor: crosshair; opacity: .6; }
 .sf-node:hover .sf-port { opacity: 1; }
 .sf-port:hover { fill: var(--primary); opacity: 1; }
-.sf-node.is-link-target rect { stroke: var(--success); stroke-width: 3; stroke-dasharray: none; }
-.sf-node.is-link-refused rect { stroke: var(--danger); stroke-width: 2.5; stroke-dasharray: none; }
+.sf-node.is-link-target .sf-node-shape { stroke: var(--success); stroke-width: 3; stroke-dasharray: none; }
+.sf-node.is-link-refused .sf-node-shape { stroke: var(--danger); stroke-width: 2.5; stroke-dasharray: none; }
 .sf-edge.is-drop-target { stroke: var(--success); stroke-width: 4; stroke-dasharray: none; }
 @media (max-width: 1200px) {
   .sf-builder { grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr); column-gap: .9rem; }

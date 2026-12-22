@@ -26,10 +26,22 @@ Use the **Orchestrator Manager** page to define a graph that coordinates squads.
 to create Leads, squads, and their prompts. Its toolbar adds members to a squad: **+ Sub-agent**, a
 **+ Part** menu (the one-job Novous7 agents in `library/agents/`), a **+ Novous step** menu (the
 deterministic stages Novous runs itself), and a **+ Micro agent** menu. **Diagnose & test** opens Agent
-Diagnostics for the selected member (see below). The **Support** menu opens Runs, Tools, Inventory,
+Diagnostics for the selected member (see below).
+
+On the canvas each member is drawn as a symbol of its kind, so the pipeline reads at a glance: a **part**
+is a hexagon, a **Novous step** a parallelogram, a sub-agent a rounded box and the Lead a pill (START and
+FINISH are the rounded end caps), each part and step carrying a small line icon for the part's job or the
+step's role. Handoff **arrows are labelled with the data (contract) that flows** along them and turn red
+when a producer's output does not satisfy the next part's input; rework/retry edges stay dashed. A
+**legend** under the canvas names the shapes and edge types. Selecting a part shows its input→output
+contract and a **View Python code** button in the inspector (its `agent.yaml`, `prepare.py`, `assemble.py`
+and `check.py`, read-only); Novous steps keep their own **View Python code** button.
+
+The **Support** menu opens Runs, Tools, Inventory,
 Knowledge, File Manager, and MCP Servers. The **Inventory** tab lists everything a squad can be built
 from — tools, agents, sub-agents, **parts**, micro agents, **Novous steps** and skills — each searchable,
-with a **Diagnose & test** button on parts and a **View Python code** button on steps. Run Inspector
+with **Diagnose & test** and **View Python code** buttons on parts, and a **View Python code** button on
+steps and micro tools. Run Inspector
 (`/run-inspector`) shows a run's timeline, context, scratchpad, artifacts, routing, and final answer.
 Squad Python runs use the isolated code execution component.
 

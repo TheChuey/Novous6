@@ -470,6 +470,10 @@ export const Api = {
   async getParts() {
     return get('/api/agent-diagnostics/parts');
   },
+  // A part's agent.yaml and Python modules for "View Python code": { id, name, note, files: [{ path, code }] }.
+  async getPartCode(id) {
+    return get(`/api/agent-diagnostics/parts/${encodeURIComponent(id)}/code`);
+  },
   // --- Skills (squad_skills component): library/skills/<name>.md + scripts-skills/<section>/<name>/ ---
   // { sections: [{ id, name, description, skills: [{ id, name, section, roles, description, ok, problems,
   //   file, folder, commands }] }], root, toc }   toc: TOC.md, the table of contents
